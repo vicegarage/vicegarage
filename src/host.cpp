@@ -18,7 +18,7 @@ constexpr float kSeconds = 8;
 std::atomic<const vise_host_api_v1*> g_api{nullptr};
 uint8_t* g_base = nullptr;
 uint32_t g_build = 0;
-vise_handle_t g_hooks[32];
+vise_handle_t g_hooks[96];
 int g_hookCount = 0;
 char g_why[120];
 
