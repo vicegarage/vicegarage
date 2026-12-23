@@ -71,6 +71,8 @@ work together.
 - [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics): a picture of each of your cars in the car delivery app.
 - [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats): four marinas for your boats, boat shops and boat delivery.
 
+All three in one zip, always the newest versions: [ViceGarage-Suite.zip](https://github.com/vicegarage/vicegarage/releases/latest/download/ViceGarage-Suite.zip).
+
 ## Requires VISE
 
 **This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.9.5 or later.** VISE is a separate, free
@@ -103,6 +105,7 @@ the priority, the way cars are parked and where they go are the same for all you
   rather have your cars go to the nearest garage with room, as in the game without the mod, choose that in the app. When you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
   a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
+- Drive a car out of a lot and it becomes your current car. The one you had before gets a space in that lot.
 - Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
 - The game only fills one garage at a time. When you are close to a lot and to the garage of one of your homes, the one nearest to you
   has its cars out. The Y Parking Lot is right beside your 4th home, so there the two swap as you walk from one to the other.
