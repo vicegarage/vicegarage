@@ -422,6 +422,7 @@ std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
 std::atomic<uint64_t> g_stored[kLots];  // when a lot last got a car since the player came near it, 0: not
 thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
 thread_local int t_to = -1;         // and where that search sends the other one
+std::atomic<int> g_drivenFrom{-1};  // the lot whose car the player drives out just now, -1: none (Taken)
 #ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full, also when the ordered car leaves a space there
 constexpr int kTestFull = VG_TEST_FULL;
 #else
@@ -444,7 +445,7 @@ int whereTo(uint32_t a, uint32_t b, const Each& like) {
     int room[kLots];
     for (int i = 0; i < kLots; i++) owned[i] = g_owned[i], room[i] = owned[i] && i != t_from && hasRoom(i, a, b, like);
     const lots::Order order = settings::now().order;
-    return t_from < 0 || (kTestFull >> t_from & 1) ? lots::chooseLot(order, owned, room) : lots::putAway(order, owned, room, t_from);
+    return t_from < 0 || (kTestFull >> t_from & 1) ? lots::chooseLot(order, owned, room) : lots::putAway(order, owned, room, t_from, g_drivenFrom == t_from);
 }
 
 void hkSpots(uint32_t id, uint32_t a, uint32_t b, void* each) {
@@ -1068,6 +1069,73 @@ void letCarsGo(uint32_t place, uint32_t who) {
     if (frozen) next = GetTickCount64() + 5000;
 }
 
+// The vehicle the player got into at a space of one of our lots, until it is driven off. A stored car becomes the one in use, and the one
+// before is put away, when the game hears that the player left the spaces in it. At the tower the game has an area for that, a small one
+// in front of the entrance: in the whole car park the car before stayed the one in use. So the script says it there once the car is driven
+// off, as at the other lots. Not only for cars the game holds frozen: it lets all of them go with the first. Any other vehicle it leaves alone.
+class Taken {
+public:
+    void forget() { drop(), car_ = {}; }
+    void look(ULONGLONG now) {
+        if (now < next_) return;
+        next_ = now + 250;
+        if (step_ == Step::said) return say(o_leave), step_ = Step::done, void(until_ = now + 5000);
+        uint64_t mine = 0;
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &mine);  // PLAYER_PED_ID
+        Car car;
+        car.a = call(0xE5D157829F6B52FEull, {player, mine, 0}, &car.b);  // GET_VEHICLE_PED_IS_USING
+        if (!(car == car_)) {
+            drop(), car_ = car;
+            if (!car) return;
+            where(player, mine, x_, y_);
+            for (int i = 0; i < kLots; i++)
+                if (g_owned[i] && lots::toSpaces(i, x_, y_) < 15) lot_ = i;
+            return;
+        }
+        if (lot_ < 0) return;
+        float x = 0, y = 0;
+        where(player, mine, x, y);
+        if (step_ == Step::waits && lots::drivenOff(std::hypot(x - x_, y - y_))) {
+            g_drivenFrom = lot_, step_ = Step::done, until_ = 0;
+            who_ = g_visitor;
+            if (lot_ != kTower || !who_ || !sharedTower() || g_upTop || atSpots()) return;  // the lots say it (AtLots), or the game's own area
+            say(o_enter), step_ = Step::said, next_ = now + 1000;
+        } else if (step_ == Step::done) {  // the game has put the other car away by then, and what is ordered goes by the order again
+            if (!until_ && !(lot_ == kTower ? atSpots() : lots::atSpaces(lot_, x, y, true))) until_ = now + 5000;
+            if (until_ && now > until_) drop();
+        }
+    }
+private:
+    struct Car {  // a handle is two values
+        uint64_t a = 0, b = 0;
+        explicit operator bool() const { return a || b; }
+        bool operator==(const Car& o) const { return a == o.a && b == o.b; }
+    };
+    enum class Step { waits, said, done };
+    void drop() { lot_ = -1, step_ = Step::waits, until_ = 0, g_drivenFrom = -1; }
+    static void where(uint64_t player, uint64_t half, float& x, float& y) {
+        uint64_t z = 0;
+        const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
+        float p[2];
+        memcpy(p, &xy, sizeof(p));
+        x = p[0], y = p[1];
+    }
+    static bool atSpots() {
+        AcquireSRWLockShared(&g_towerLock);
+        const bool in = std::any_of(std::begin(g_arrivals), std::end(g_arrivals), [](const Arrival& a) { return a.kind == kAtSpots && a.in; });
+        ReleaseSRWLockShared(&g_towerLock);
+        return in;
+    }
+    void say(Moved f) const { f(kAll[kTower].place, kAtSpots, who_, kTowerSpots); }
+    static constexpr uint32_t kTowerSpots = 0xB37F4A02;  // the game's own area for it
+    Car car_;  // the one the player is in
+    float x_ = 0, y_ = 0;
+    int lot_ = -1;
+    Step step_ = Step::waits;
+    uint32_t who_ = 0;
+    ULONGLONG next_ = 0, until_ = 0;
+};
+
 // How many cars are stored in the garage of that property, by the game's pool of registered cars: +0 the records of 0x88 bytes, +0xC how
 // many, +0x28 a mark for each, in use when it has all the bits of +0x30. A record has its garage's property at +0x70.
 int storedCars(uint32_t item) {
@@ -1259,6 +1327,7 @@ void script() {
     lots::HomeGate gate;
     bool noFlag[kLots] = {};
     AtLots at;
+    Taken taken;
     at.goOn();
     int loads = g_loads, had = -1, homeWas = 0;
     ULONGLONG look = 0;
@@ -1276,10 +1345,12 @@ void script() {
             gate.saveLoaded();
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
+            taken.forget();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
         at.letGo();
+        taken.look(now);
         if (now < look) continue;
         look = now + 500;
         uint64_t half = 0;  // a handle is two values

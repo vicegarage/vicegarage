@@ -58,6 +58,8 @@ bool Visit::read(const char* text) {
 
 bool atSpaces(int lot, float x, float y, bool before) { return toSpaces(lot, x, y) < (before ? 25 : 15); }
 
+bool drivenOff(float metres) { return metres > 10; }
+
 bool upTop(float z, bool before) { return before ? z >= 90 : z > 110; }
 
 int lotOfSpace(float x, float y, float z) {
@@ -122,7 +124,8 @@ int chooseLot(const Order& order, const bool (&owned)[kLots], const int (&freeSp
     return -1;
 }
 
-int putAway(const Order& order, const bool (&owned)[kLots], const int (&freeSpaces)[kLots], int orderedFrom) {
+int putAway(const Order& order, const bool (&owned)[kLots], const int (&freeSpaces)[kLots], int orderedFrom, bool drivenOut) {
+    if (drivenOut) return orderedFrom;
     for (int lot : order.lot)
         if (lot == orderedFrom || (owned[lot] && freeSpaces[lot] > 0)) return lot;
     return orderedFrom;

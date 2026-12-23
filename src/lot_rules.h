@@ -45,6 +45,9 @@ int32_t pricePlace(uint32_t dollars);
 // The first owned lot in the order with room. -1: none, so the car goes to a garage of the game's own.
 int chooseLot(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots]);
 // Where the car in use goes when another is ordered from a lot. That same lot: the two change places.
-int putAway(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots], int orderedFrom);
+// drivenOut: it was not ordered, the player drives it out of there. Then they always do, wherever the order would send it.
+int putAway(const Order&, const bool (&owned)[kLots], const int (&freeSpaces)[kLots], int orderedFrom, bool drivenOut = false);
+// Whether a stored car the player got into is being driven away, and not only moved in its space.
+bool drivenOff(float metresFromItsSpace);
 
 }  // namespace lots
