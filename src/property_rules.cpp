@@ -106,8 +106,7 @@ int missingSlots(const uint32_t* names, int n, int* out) {
     for (int k = 0; k < n; k++) {
         int i = 0;
         while (i < kSpots && spotName(i) != names[k]) i++;
-        if (i == kSpots) return -1;
-        there[i] = true;
+        if (i < kSpots) there[i] = true;  // else another mod's
     }
     int m = 0;
     for (int i = 0; i < kSpots; i++)

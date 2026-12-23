@@ -176,16 +176,21 @@ bool layoutSlots(uint8_t* layout) {
     List l;
     if (!copy(&l, layout + 0x18, sizeof(l)) || !l.count) return false;
     if (l.count >= rules::kSpots) return true;
-    auto* slots = reinterpret_cast<Slot*>(memory(rules::kSpots * sizeof(Slot)));
+    auto* slots = reinterpret_cast<Slot*>(memory((l.count + size_t(rules::kSpots)) * sizeof(Slot)));
     if (!slots) return false;
-    for (int i = 0; i < rules::kSpots; i++) slots[i] = {rules::spotName(i), 1, 0xFFFFFFFF};
-    std::sort(slots, slots + rules::kSpots, [](const Slot& a, const Slot& b) { return a.name < b.name; });
-    setList(layout + 0x18, slots, rules::kSpots);
+    if (!copy(slots, l.at, l.count * sizeof(Slot))) return release(slots), false;
+    // What is there stays, also what is not ours: ViceGarageBoats' berths, when it came first.
+    int n = l.count, missing[rules::kSpots];
+    uint32_t names[rules::kSpots];
+    for (int i = 0; i < n; i++) names[i] = slots[i].name;
+    for (int i = 0, more = rules::missingSlots(names, n, missing); i < more; i++) slots[n++] = {rules::spotName(missing[i]), 1, 0xFFFFFFFF};
+    std::sort(slots, slots + n, [](const Slot& a, const Slot& b) { return a.name < b.name; });
+    setList(layout + 0x18, slots, n);
     return true;
 }
 
 bool priceSlots(uint8_t* row) {
-    uint8_t* entry = memory(0x30 + rules::kSpots * sizeof(PriceSlot));
+    uint8_t* entry = memory(0x30 + 2 * rules::kSpots * sizeof(PriceSlot));  // at most as many of others as of ours
     if (!entry) return false;
     List l;
     auto* slots = reinterpret_cast<PriceSlot*>(entry + 0x30);
@@ -196,14 +201,12 @@ bool priceSlots(uint8_t* row) {
     int n = static_cast<int>(had), missing[rules::kSpots];
     uint32_t names[rules::kSpots];
     for (int i = 0; i < n; i++) names[i] = slots[i].name;
-    const int more = rules::missingSlots(names, n, missing);
-    if (more < 0) return release(entry), false;
-    for (int i = 0; i < more; i++) slots[n++] = {rules::spotName(missing[i]) ^ kSlotItem, rules::spotName(missing[i]), 0, 1, {}};
+    for (int i = 0, more = rules::missingSlots(names, n, missing); i < more; i++) slots[n++] = {rules::spotName(missing[i]) ^ kSlotItem, rules::spotName(missing[i]), 0, 1, {}};
     std::sort(slots, slots + n, [](const PriceSlot& a, const PriceSlot& b) { return a.hash < b.hash; });
     at<uint32_t>(entry + 0x10) = at<uint32_t>(entry + 0x14) = static_cast<uint32_t>(n);
     at<void*>(entry + 0x18) = slots;
     at<void*>(row + 0x20) = entry;
-    return n == rules::kSpots;
+    return true;
 }
 
 int g_cars;  // layouts of cars that fit our slots
@@ -346,9 +349,12 @@ void* hkBuild(void* a, void* b, void* c, void* d) {
     return r;
 }
 // The lots have to be in before the game reads a save, whatever else the PC is busy with: it drops a garage it does not know, with its cars.
+// So this hook goes in first of all, from the mod's start, and does not need the others: those are put in one by one on a thread of its own,
+// and a save was once read before they were all there (2026-12-23: the tower gone, its cars without a garage).
+std::atomic<bool> g_noHooks{false};  // the others could not be put in: the garage is off
 Fn o_load;
 void* hkLoad(void* a, void* b, void* c, void* d) {
-    if (g_hooked && !g_stop) {
+    if (!g_noHooks && !g_stop) {
         const AddLock lock;
         bool late = false, all = true;
         for (int i = 0; i < kPlaces; i++)
@@ -851,14 +857,21 @@ bool hook() {
             host::unhook();
             return false;
         }
-    if (const char* why = free(kLoadItems) ? host::hook(kLoadItems.at, p(&hkLoad), reinterpret_cast<void**>(&o_load)) : "its code is not what was expected")
-        game::logf("our garages may come too late for a save: %s", why);
     if (!free(kSetup) || !untouched(kMakeSetup) || !untouched(kGameMemory)) game::logf("only 8 stored cars can be put out at once: the game's code for it is not what was expected");
     else if (const char* why = host::hook(kSetup.at, p(&hkSetup), reinterpret_cast<void**>(&o_setup))) game::logf("only 8 stored cars can be put out at once: %s", why);
     if (const char* why = names::add(g_base)) game::logf("the lots have no names in the realty app: %s", why);
     if (const char* why = icons::answer(g_base)) game::logf("the app's buttons don't work for the lots: %s", why);
     else if (const char* no = icons::onMap(g_base)) game::logf("the map can't go to the lots: %s", no);
     if (const char* why = realty::add(g_base, isOwned, makeFirst)) game::logf("the realty app has no Set Priority: %s", why);
+    return true;
+}
+
+// The game's side of hkLoad. False when VISE does not know yet where the game is: then the thread does it.
+bool guardSaves() {
+    if (o_load) return true;
+    if (!g_base && !(g_base = host::gameBase())) return false;
+    if (const char* why = free(kLoadItems) ? host::hook(kLoadItems.at, reinterpret_cast<void*>(&hkLoad), reinterpret_cast<void**>(&o_load)) : "its code is not what was expected")
+        game::logf("our garages may come too late for a save: %s", why);
     return true;
 }
 
@@ -893,16 +906,17 @@ DWORD WINAPI keepRows(void* module) {
     settings::load(module);
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
-        moreCars();  // first: the game does not wait
+        guardSaves();
+        moreCars();  // early too: the game does not wait
         widerAppLists();
+#ifdef VG_TEST_LATE  // a test build: this thread sleeps while the save is read
+        while (!ended() && !ours(kItems)) Sleep(100);
+#endif
         const bool parq = letParqGoFirst();
         g_hooked = hook();
-        g_off = !g_hooked;
+        g_off = g_noHooks = !g_hooked;
         if (g_hooked && parq) game::logf("Parq is here too: ours is in front of its hooks");
         if (!g_hooked) game::logf("another copy or mod is using the same game code, so the garage is off");
-#ifdef VG_TEST_LATE  // a test build: this thread sleeps while the save is read
-        while (g_hooked && !ended() && !ours(kItems)) Sleep(100);
-#endif
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
         bool noSave = false;  // the log said that the game has no tables yet, as at the title screen
         int turned = settings::now().noseIn != 0;
@@ -1297,6 +1311,7 @@ Listed listed() {
 bool supported() { return host::gameBuild() == kBuild; }
 
 bool start() {
+    if (supported()) guardSaves();  // before anything that can take time
     g_keeper = thread(keepRows);
     return g_keeper != nullptr;
 }
