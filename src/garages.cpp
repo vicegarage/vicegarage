@@ -160,6 +160,8 @@ bool bring(uint8_t* base, const Car& c, const car_file::Look& look, Spot to) {
     const uint32_t slot = rules::spotName(to.space);
     if (!fitsSpace(base, c.key) || !listing::price(c.key, price)) return game::logf("%08X can't be restored: this game has no such car to give", c.key), false;
     if (!owned::holderOf(base, to.garage, h) || !owned::money(base, money)) return false;
+    const uint32_t record = looks::make(base, look);  // first: a car without a look would be left over as a car that is none
+    if (!record) return false;
     listing::setPriceOf(c.key, 0);
     const bool bought = deal::buy(kOwner, money, c.key, h, slot);
     listing::setPriceOf(c.key, price);
@@ -169,8 +171,6 @@ bool bring(uint8_t* base, const Car& c, const car_file::Look& look, Spot to) {
         for (int i = 0; i < g_all.count; i++) {
             const owned::Vehicle& v = g_all.all[i];
             if (v.key != c.key || v.slot != slot || v.look || v.amongUsed || v.loose) continue;
-            const uint32_t record = looks::make(base, look);
-            if (!record) return false;
             const uint8_t one = 1;
             write(v.item, 0x44, 0), write(v.item, 0x54, slot), write(v.item, 0x58, 0), write(v.item, 0x5C, c.number), write(v.item, 0x68, record);
             write(v.item, 0x6C, 0x20), write(v.item, 0x70, to.garage), rows::copy(v.item + 0x80, &one, 1);
