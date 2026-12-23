@@ -1,6 +1,7 @@
 #include "property.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cfloat>
 #include <cstdint>
@@ -560,13 +561,64 @@ void forgetTower() {
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
 std::atomic<uint32_t> g_who{0};      // the character played, as the game last said for any place. 0: it has not said yet
 std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
+// The game keeps one garage at a time filled with its cars, and each of our lots is near the home it comes with, which has a garage of its
+// own (100 m from the lots of homes 2 and 3, 20 m at The Y). Told of both, it filled the one it heard of first and left the other empty. So
+// it is told of one: that nearest to the player, if it has cars (lots::oursFirst, AtLots). The game's own is held back meanwhile: it does
+// not hear that the player is near it. This is what the game says for its own places. busy: at its spaces or inside.
+struct Neighbour { uint32_t place, who, area; bool near_, held, atSpots, inside; };
+Neighbour g_neighbours[8];
+bool g_oursTold = false;  // the game goes by one of our lots now
+SRWLOCK g_neighbourLock = SRWLOCK_INIT;
+bool gamesOwn(uint32_t place) { return place != kTowerPlace && place >> 16 != 0x7647; }  // not one of ours, or of ViceGarageBoats
+bool noteNeighbour(uint32_t place, uint32_t kind, uint32_t who, uint32_t area, bool in) {  // false: the game is not to hear it now
+    if (!gamesOwn(place)) return true;
+    bool pass = true;
+    AcquireSRWLockExclusive(&g_neighbourLock);
+    Neighbour *it = nullptr, *spare = nullptr;
+    for (Neighbour& g : g_neighbours) {
+        if (g.place == place) it = &g;
+        else if (!g.near_ && !g.atSpots && !g.inside) spare = &g;
+    }
+    if (!it && in && spare) *spare = {place}, it = spare;
+    if (it && kind == kNear) {
+        pass = in ? !g_oursTold : !it->held;
+        it->near_ = in, it->held = in && !pass, it->who = who, it->area = area;
+    }
+    if (it && kind == kAtSpots) it->atSpots = in;
+    if (it && kind == kInGarage) it->inside = in;
+    ReleaseSRWLockExclusive(&g_neighbourLock);
+    return pass;
+}
+int neighbours(Neighbour (&out)[8]) {  // those the player is near
+    int n = 0;
+    AcquireSRWLockShared(&g_neighbourLock);
+    for (const Neighbour& g : g_neighbours)
+        if (g.near_) out[n++] = g;
+    ReleaseSRWLockShared(&g_neighbourLock);
+    return n;
+}
+void holdNeighbours(bool hold) {
+    Neighbour change[8];
+    int n = 0;
+    AcquireSRWLockExclusive(&g_neighbourLock);
+    g_oursTold = hold;
+    for (Neighbour& g : g_neighbours)
+        if (g.near_ && g.held != hold) g.held = hold, change[n++] = g;
+    ReleaseSRWLockExclusive(&g_neighbourLock);
+    for (int i = 0; i < n; i++) (hold ? o_leave : o_enter)(change[i].place, kNear, change[i].who, change[i].area);
+}
+void forgetNeighbours() {
+    AcquireSRWLockExclusive(&g_neighbourLock);
+    memset(g_neighbours, 0, sizeof(g_neighbours)), g_oursTold = false;
+    ReleaseSRWLockExclusive(&g_neighbourLock);
+}
 void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
-    tell(o_enter, place, kind, who, area);
+    if (noteNeighbour(place, kind, who, area, true)) tell(o_enter, place, kind, who, area);
     if (kind == kNear) g_who = who;
     if (place == kTowerPlace) g_visitor = who;
 }
 void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
-    tell(o_leave, place, kind, who, area);
+    if (noteNeighbour(place, kind, who, area, false)) tell(o_leave, place, kind, who, area);
     if (place == kTowerPlace && kind == kNear) g_visitor = 0;
 }
 
@@ -1016,6 +1068,39 @@ void letCarsGo(uint32_t place, uint32_t who) {
     if (frozen) next = GetTickCount64() + 5000;
 }
 
+// How many cars are stored in the garage of that property, by the game's pool of registered cars: +0 the records of 0x88 bytes, +0xC how
+// many, +0x28 a mark for each, in use when it has all the bits of +0x30. A record has its garage's property at +0x70.
+int storedCars(uint32_t item) {
+    uint8_t *room = nullptr, *records = nullptr, *marks = nullptr;
+    uint32_t count = 0, inUse = 0;
+    if (!item || !copy(&room, g_base + kCarRoom, 8) || !room || !copy(&records, room, 8) || !copy(&count, room + 0xC, 4) || !copy(&marks, room + 0x28, 8) || !copy(&inUse, room + 0x30, 4) || count > 1000) return 0;
+    int n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t mark = 0, in = 0;
+        n += copy(&mark, marks + size_t(i) * 4, 4) && (mark & inUse) == inUse && copy(&in, records + size_t(i) * 0x88 + 0x70, 4) && in == item;
+    }
+    return n;
+}
+// A garage of the game's by its row in the places table: +0 its id, +8 its property, +0x58 its points, 0x40 bytes each: +0x10 where, +0x24 the
+// kind, one of them a stored car's space. metres: to the nearest of those.
+struct Garage { uint32_t item = 0; float metres = 1e9f; };
+Garage garageAt(uint32_t place, float x, float y) {
+    Garage g;
+    uint8_t* rows = nullptr;
+    uint16_t n = 0;
+    if (!copy(&rows, g_base + 0x7BD5BE8, 8) || !copy(&n, g_base + 0x7BD5BF0, 2) || n > 200) return g;
+    for (int i = 0; i < n; i++) {
+        uint8_t row[0x90], point[0x40];
+        if (!copy(row, rows + size_t(i) * 0x90, sizeof(row)) || at<uint32_t>(row) != place) continue;
+        g.item = at<uint32_t>(row + 8);
+        for (int k = 0; k < at<uint16_t>(row + 0x60); k++)
+            if (copy(point, at<uint8_t*>(row + 0x58) + size_t(k) * 0x40, sizeof(point)) && at<uint32_t>(point + 0x24) == 0x4A9327BF)
+                g.metres = (std::min)(g.metres, std::hypot(at<float>(point + 0x10) - x, at<float>(point + 0x14) - y));
+        break;
+    }
+    return g;
+}
+
 // The lots without an area on the map: says to the game what it says by itself at the tower, when the player comes and goes.
 class AtLots {
 public:
@@ -1025,15 +1110,15 @@ public:
         char t[40] = "";
         if (!GetEnvironmentVariableA(kTold, t, sizeof(t)) || !at_.read(t)) return;
         if (!g_who) g_who = at_.who;
-        if (at_.lot >= 0) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
+        if (told_ = at_.lot >= 0; told_) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
     }
-    void saveLoaded() { at_ = {}, remember(), forgetTower(); }
+    void saveLoaded() { at_ = {}, told_ = false, remember(), forgetTower(), forgetNeighbours(); }
     void look(ULONGLONG now) {
         tellGame(now);
         remember();
     }
     void letGo() const {
-        if (at_.lot >= 0) letCarsGo(kAll[at_.lot].place, at_.who);
+        if (at_.lot >= 0 && told_) letCarsGo(kAll[at_.lot].place, at_.who);
         else letCarsGo(kAll[kTower].place, g_visitor);
     }
 private:
@@ -1053,22 +1138,30 @@ private:
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
         const lots::Visit::Say change = at_.look(here, g_who);
         if (change.left >= 0) {
-            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by);
-            leave(change.left, change.by);
+            untell(change.left, change.by);
             at_.spots = false;
             game::logf("the player left the lot by home %d", kAll[change.left].home);
         }
         if (change.came >= 0) {
             g_stored[change.came] = 0;
-            say(o_enter, kNear, change.came, at_.who);
-            say(o_enter, kOnProperty, change.came, at_.who);
             game::logf("the player is at the lot by home %d", kAll[change.came].home);
         }
         if (at_.lot < 0) return;
-        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) at_.spots = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+        if (const bool ours = oursFirst(p[0], p[1]); ours && !told_) {
+            holdNeighbours(true);
+            say(o_enter, kNear, at_.lot, at_.who), say(o_enter, kOnProperty, at_.lot, at_.who);
+            if (at_.spots) say(o_enter, kAtSpots, at_.lot, at_.who);
+            told_ = true;
+        } else if (!ours && told_) {
+            untell(at_.lot, at_.who);
+        }
+        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) {
+            at_.spots = spots;
+            if (told_) say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+        }
         // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
         if (lots::putOutAnew(g_stored[at_.lot], now, at_.spots)) {
-            leave(at_.lot, at_.who);
+            untell(at_.lot, at_.who);
             game::logf("the cars at the lot by home %d changed: put out anew", kAll[at_.lot].home);
             at_ = {};
         }
@@ -1076,11 +1169,36 @@ private:
     void remember() {
         lots::Visit v = at_;
         v.who = g_who;
+        if (!told_) v.lot = -1, v.spots = false;
         std::string t = v.text();
-        if (t != told_) SetEnvironmentVariableA(kTold, t.c_str()), told_ = std::move(t);
+        if (t != text_) SetEnvironmentVariableA(kTold, t.c_str()), text_ = std::move(t);
     }
+    // The game hears that the player left our lot, and then of its own garages near it again.
+    void untell(int lot, uint32_t who) {
+        if (!told_) return;
+        if (at_.spots) say(o_leave, kAtSpots, lot, who);
+        leave(lot, who);
+        holdNeighbours(false);
+        told_ = false;
+    }
+    // Whether our lot is the one to be filled, and not a garage of the game's the player is near too.
+    bool oursFirst(float x, float y) {
+        Neighbour near_[8];
+        const int n = neighbours(near_);
+        const float toOurs = lots::toSpaces(at_.lot, x, y);
+        for (int i = 0; i < n; i++) {
+            const Garage g = garageAt(near_[i].place, x, y);
+            if (!lots::oursFirst(toOurs, g.metres, storedCars(kAll[at_.lot].item) > 0, near_[i].atSpots || near_[i].inside || storedCars(g.item) > 0, told_)) {
+                if (told_) game::logf("the game's garage %08X is filled now, and not the lot by home %d: %.0f m to its spaces, %.0f m to ours", near_[i].place, kAll[at_.lot].home, g.metres, toOurs);
+                return false;
+            }
+        }
+        if (!told_ && n) game::logf("the lot by home %d is filled now, and not the game's garage %08X", kAll[at_.lot].home, near_[0].place);
+        return true;
+    }
+    bool told_ = false;  // the game goes by our lot
     static constexpr const char* kTold = "ViceGarage-at";
-    std::string told_;
+    std::string text_;
     static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
     static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
     lots::Visit at_;

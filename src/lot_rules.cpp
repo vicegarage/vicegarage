@@ -20,7 +20,7 @@ int HomeGate::ask(uint64_t nowMs, bool playing, int home) {
     return settled_ ? home_ : 0;
 }
 
-static float toSpaces(int lot, float x, float y) {
+float toSpaces(int lot, float x, float y) {
     float least = 1e9f;
     for (int i = 0; i < kAll[lot].count; i++) least = std::min(least, std::hypot(kAll[lot].bays[i].x - x, kAll[lot].bays[i].y - y));
     return least;

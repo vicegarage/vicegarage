@@ -73,6 +73,15 @@ struct Visit {
 };
 // Whether to have the cars of the lot the player is at taken in and put out anew, as one was stored there at that time (0: none).
 constexpr bool putOutAnew(uint64_t storedMs, uint64_t nowMs, bool atSpaces) { return storedMs && nowMs >= storedMs + 2000 && !atSpaces; }
+// How far it is to the nearest space of that lot.
+float toSpaces(int lot, float x, float y);
+// The game fills one garage at a time: whether that is to be our lot, and not a garage of its own near it. The nearer one, by its spaces; one
+// without cars never keeps the other empty. before: the answer so far, kept until the other is clearly nearer.
+constexpr bool oursFirst(float toOurs, float toTheirs, bool oursHas, bool theirsHas, bool before) {
+    if (!theirsHas) return true;
+    if (!oursHas) return false;
+    return before ? toOurs < toTheirs + 5 : toOurs + 5 < toTheirs;
+}
 // At the spaces of that lot themselves: within 15 m of one, and then until 25 m away.
 bool atSpaces(int lot, float x, float y, bool before);
 // At the tower: up at the game's own garage there (the sky garage, z 163), not down at ours (z 12 to 29). The game sets up one garage at a
