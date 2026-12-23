@@ -40,7 +40,7 @@ struct Disk {
     car_file::File file;
     std::string wrong;     // why the file can't be used
 } g_disk;
-std::atomic<bool> g_work{true};
+std::atomic<bool> g_work{true}, g_news{false};  // something for the disk to do; something read since the script last looked
 
 struct Press { int row, key; };
 std::vector<Press> g_presses;  // from the app; all on the game's script thread
@@ -150,6 +150,7 @@ void takeFile() {
     if (g_work) return;  // the disk is at it
     AcquireSRWLockExclusive(&g_lock);
     const bool done = g_disk.done, failed = g_disk.failed;
+    g_news = false;
     if (done) g.file = std::move(g_disk.file), g.backup.wrong = g_disk.wrong, g_disk.done = false, g_disk.file = {};
     ReleaseSRWLockExclusive(&g_lock);
     if (!done) return;
@@ -210,12 +211,13 @@ void disk() {
         AcquireSRWLockExclusive(&g_lock);
         g_disk.file = std::move(file), g_disk.wrong = wrong ? wrong : "", g_disk.failed = failed, g_disk.done = true;
         ReleaseSRWLockExclusive(&g_lock);
+        g_news = true;
     }
     g_work = false;
 }
 
 void tick(uint8_t* base) {
-    if (g_presses.empty() && !g.doing.what && !g.writing) return;
+    if (g_presses.empty() && !g.doing.what && !g.writing && !g_news) return;
     if (g.writing) {
         takeFile();
         if (g.writing) return;
@@ -240,10 +242,17 @@ void tick(uint8_t* base) {
         return;
     }
     takeFile();
+    if (g_presses.empty()) return look(base), show();
     const Press p = g_presses.front();
     g_presses.erase(g_presses.begin());
     say("");
     look(base);
+    if (p.key == family::kOpen) {  // the player may have put another file there
+        AcquireSRWLockExclusive(&g_lock);
+        g_disk.read = true;
+        ReleaseSRWLockExclusive(&g_lock);
+        g_work = true;
+    }
     g.doing = g.pages.press(g.view, g.backup, p.row, p.key, false);
     if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
     if (g.doing.what == Do::move) say("Moving...");

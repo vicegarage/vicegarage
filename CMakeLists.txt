@@ -20,7 +20,7 @@ add_library(ViceGarage SHARED
   src/menu.cpp src/family.cpp src/app.rc
   src/cars.cpp src/car_pages.cpp src/car_file.cpp src/garage_rules.cpp src/garages.cpp src/looks.cpp
   src/owned.cpp src/records.cpp src/deal.cpp
-  src/bays.cpp src/backup.cpp)
+  src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src
   external/vise/include)

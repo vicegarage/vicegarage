@@ -15,6 +15,7 @@
 #include "property_rules.h"
 #include "rows.h"
 #include "settings.h"
+#include "vehicles.h"
 
 namespace garages {
 namespace {
@@ -23,6 +24,7 @@ using namespace rows;
 
 constexpr uint32_t kPlaces = 0x7BD5BE8, kItems = 0xABB75A0;  // the game's tables of places and of items
 constexpr uint32_t kOwner = 0xC0000002, kOther = 0xC0000003, kStoryKeepsIt = 0xFFFFFFFF;
+constexpr uint32_t kGanado = 0xD5F56270;  // the '70 Ganado that every player gets from the story: the first of the cars without a garage in every save
 
 owned::List g_all;  // a big one; the script only
 
@@ -54,8 +56,10 @@ int spaceOf(uint32_t slot) {
     const auto it = spaces.find(slot);
     return it == spaces.end() ? -1 : it->second;
 }
-// Whether that kind of vehicle fits in a car's space: the item's row says which slots it goes in. Boats, planes and the like don't.
+// Whether that kind of vehicle goes in a car's space: the item's row says which slots it fits in. A boat fits there too, says the game, so it has to be
+// a road vehicle as well.
 bool fitsSpace(uint8_t* base, uint32_t key) {
+    if (!vehicles::isRoad(key)) return false;
     static std::map<uint32_t, bool> known;
     if (const auto it = known.find(key); it != known.end()) return it->second;
     uint8_t *table = nullptr, *list = nullptr, *layout = nullptr, *slots = nullptr;
@@ -124,7 +128,7 @@ bool read(uint8_t* base, View& out) {
         const owned::Vehicle& v = g_all.all[i];
         Car c;
         if (!v.look || !rows::copy(&c.number, v.item + 0x5C, 4) || !c.number || !fitsSpace(base, v.key)) continue;
-        c.idLo = v.idLo, c.idHi = v.idHi, c.key = v.key, c.look = v.look, c.loose = v.loose, c.story = v.inUseBy == kStoryKeepsIt, c.name = carName(v.key);
+        c.idLo = v.idLo, c.idHi = v.idHi, c.key = v.key, c.look = v.look, c.loose = v.loose, c.story = v.inUseBy == kStoryKeepsIt || (v.loose && v.key == kGanado), c.name = carName(v.key);
         const int space = spaceOf(v.slot);
         if (v.garage && !v.inUse() && space >= 0) c.garage = v.garage, c.space = space;
         car_file::Look look;

@@ -11,7 +11,7 @@ struct Car {
     uint32_t idLo = 0, idHi = 0, key = 0, number = 0, look = 0;
     uint32_t garage = 0;  // 0: it is out, or kept without a garage
     int space = -1;       // from 0
-    bool loose = false;   // the game keeps it without a garage
+    bool loose = false;   // the game keeps it in a list of its own, for cars that have no garage
     bool story = false;   // the story keeps it where it is
     std::string name, plate;
 };
@@ -38,7 +38,7 @@ struct Spot {
 };
 // One step: that car into that space. No spot: into the game's list for cars without a garage.
 struct Step { uint32_t number = 0; Spot to; };
-// What it takes to get the car there. Empty: it can't be. Two cars change places by way of a free space, so that a save made meanwhile has both.
+// What it takes to get the car there. Empty: it can't be. One without a garage goes to an empty space only. Two cars change places by way of a free space, so that a save made meanwhile has both.
 std::vector<Step> move(const View&, uint32_t number, Spot to);
 
 // What is restored from a file with these cars, and where to. files: the garages by name, as the file has them.

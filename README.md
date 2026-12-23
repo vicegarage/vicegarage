@@ -49,6 +49,18 @@ game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. On th
 
 <p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: the lots with their prices, parking direction and where cars go"></p>
 
+### The Cars tab: move cars, back them up, restore them
+
+- **Move a car** to any space in any garage you own, the lots as well as the game's own garages. Pick the garage, the car, and then
+  where it goes. If another car is in that space, the two swap; the app asks first. Left and Right go eight spaces at a time.
+- **Back up cars** writes your cars to a file, with their paint, parts, plate and space. The file is `ViceGarage cars.txt`, in VISE's
+  `plugins` folder. The backup before it is kept as `ViceGarage cars (before).txt`.
+- **Restore cars** brings back the cars of that file that your save doesn't have. It is free, and it works in another save too. The
+  others stay as they are. A car goes to its old space, or to a free one when that is taken.
+- To restore, you need every garage the cars in the file were in. The app names the ones you don't have.
+
+Boats, and a car that the story keeps in its place, can't be moved and aren't in the file. Neither is a name you gave a car.
+
 The app needs the menu kit that VISE's installer puts in its `scripts` folder (see below). Without it, the lots work as always and
 the app tells you what is missing.
 
@@ -92,10 +104,11 @@ the priority, the way cars are parked and where they go are the same for all you
 
 - **Removing the mod loses the cars parked in its lots.** The save still loads without it, but the lots and the cars in them
   are missing. Put the mod back before anything is saved and they return. Once the game has saved or autosaved without it, they are
-  gone for good. Before you remove it, back up your saves and make sure no car you want to keep is parked in one of them.
-- **Your saves are copied each time the game starts**, when they have changed since the last copy. The copies are folders named
-  `saves-backup-` and a long number, next to the `saves` folder. The newest ten are kept, and everything from the last three days.
-  To go back to one, close the game and put its contents in the `saves` folder. `vise.log` names each copy.
+  gone for good. Before you remove it, move the cars you want to keep to the game's own garages with the app's Cars tab.
+- **Back up your cars in the app now and then.** Should you lose any, put the mod back and restore them from the file. The mod does
+  this only when you ask it to.
+- The mod doesn't copy your saves any more, as it did up to 0.4.5. The copies it made are still there: folders named `saves-backup-` and
+  a long number, next to the `saves` folder. Delete them if you don't need them.
 - The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
 - The game itself only has room for 40 registered cars in total, counting both characters' cars and the ones in use. One more was
   never made. From 0.3.2 on, the mod raises that to 400 while it runs.
@@ -104,7 +117,7 @@ the priority, the way cars are parked and where they go are the same for all you
 - Your lots fill before the game's own garages, even when one of those is closer, and the lot with the star comes first. If you'd
   rather have your cars go to the nearest garage with room, as in the game without the mod, choose that in the app. When you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
-  a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
+  a car that's kept in a lot, the one you had takes its space. The Cars tab shows where each car is parked.
 - Drive a car out of a lot and it becomes your current car. The one you had before gets a space in that lot.
 - Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
 - The game only fills one garage at a time. When you are close to a lot and to the garage of one of your homes, the one nearest to you

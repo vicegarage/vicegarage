@@ -56,7 +56,7 @@ std::string write(const File& f) {
         if (c.garage && std::find(in.begin(), in.end(), c.garage) == in.end()) in.push_back(c.garage);
         uint32_t plate[2];
         memcpy(plate, l.plate, 8);
-        snprintf(b, sizeof(b), "car %08X %08X %08X %X %X %X %X %X %X %08X %08X %X %08X %08X %X", c.key, c.number, c.garage, c.space + 1, c.loose, l.flags[0], l.flags[1], l.flags[2], l.flags[3], l.base, l.second, l.seed, plate[0], plate[1],
+        snprintf(b, sizeof(b), "car %08X %08X %08X %X %X %X %X %X %08X %08X %X %08X %08X %X", c.key, c.number, c.garage, c.space + 1, l.flags[0], l.flags[1], l.flags[2], l.flags[3], l.base, l.second, l.seed, plate[0], plate[1],
                  static_cast<unsigned>(l.parts.size()));
         cars += b;
         for (const uint32_t p : l.parts) snprintf(b, sizeof(b), " %X", p), cars += b;
@@ -97,7 +97,7 @@ const char* read(const std::string& text, File& out) {
         In in{line.c_str() + 4};
         garages::Car c;
         Look l;
-        c.key = in.next(), c.number = in.next(), c.garage = in.next(), c.space = static_cast<int>(in.next()) - 1, c.loose = in.next() != 0;
+        c.key = in.next(), c.number = in.next(), c.garage = in.next(), c.space = static_cast<int>(in.next()) - 1;
         for (uint32_t& f : l.flags) f = in.next();
         l.base = in.next(), l.second = in.next(), l.seed = static_cast<uint16_t>(in.next());
         const uint32_t plate[2] = {in.next(), in.next()};

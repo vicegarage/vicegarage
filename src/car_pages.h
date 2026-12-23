@@ -34,6 +34,7 @@ public:
     void check(const garages::View&);
 private:
     enum class Where { garages, spaces, toGarage, toSpace };
+    static constexpr uint32_t kNone = 1;  // in place of a garage: the cars that have none
     void go(Where w, int focus) { where_ = w, focus_ = focus, page_++; }
     Where where_ = Where::garages;
     uint32_t garage_ = 0, to_ = 0, number_ = 0;

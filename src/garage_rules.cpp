@@ -35,10 +35,10 @@ std::vector<Step> move(const View& v, uint32_t number, Spot to) {
     if (i < 0 || !g || to.space < 0 || to.space >= g->spaces) return {};
     const Car& c = v.cars[i];
     const Spot from{c.garage, c.space};
-    if (!from || c.story || from == to) return {};
+    if ((!from && !c.loose) || c.story || from == to) return {};
     const int other = v.carAt(to.garage, to.space);
     if (other < 0) return {{number, to}};
-    if (v.cars[other].story || !v.cars[other].number) return {};
+    if (!from || v.cars[other].story || !v.cars[other].number) return {};
     Spot by;
     for (const Garage& free : v.garages)
         if (const int s = by ? -1 : v.firstFree(free.item); s >= 0) by = {free.item, s};
@@ -63,8 +63,6 @@ Restore restore(const View& save, const View& file) {
             if (!save.garage(c.garage)) r.missing.push_back(g ? g->name : "a garage");
         }
         if (save.byNumber(c.number) >= 0 || std::find(numbers.begin(), numbers.end(), c.number) != numbers.end()) continue;
-        // The story gives every player that one: the save has its own.
-        if (c.loose && std::any_of(save.cars.begin(), save.cars.end(), [&](const Car& o) { return o.loose && o.key == c.key; })) continue;
         numbers.push_back(c.number);
         if (const Spot old{c.garage, c.space}; free(old)) used.push_back(old), r.cars.push_back({static_cast<int>(i), old});
         else homeless.push_back(static_cast<int>(i));
