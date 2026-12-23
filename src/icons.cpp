@@ -16,7 +16,7 @@ namespace {
 // The game's styles for a garage on sale and for the player's own, and the picture both have.
 constexpr uint32_t kForSale = 0xE87FC040, kOwned = 0x493FE1FE, kGarage = 0x79B23F08;
 
-struct Made { std::atomic<int32_t> id; lots::Icon icon; };  // the id is read by the game's scripts too
+struct Made { std::atomic<int32_t> id; lots::Icon icon; std::atomic<bool> full; };  // the id is read by the game's scripts too
 Made g_made[lots::kLots];
 
 uint64_t two(float x, float y) {
@@ -98,6 +98,30 @@ template <int I> void hkAbout(Call* c) {
 }
 constexpr Native kOurs[kAbouts] = {&hkAbout<0>, &hkAbout<1>, &hkAbout<2>, &hkAbout<3>, &hkAbout<4>};
 
+// Which place an icon is of, asked by the map's scripts when the cursor is on one: with an answer the map shows all it knows about the
+// place, without one only the icon's name. Only these two natives answer for ours, never the function under them (see hkIconOf).
+constexpr Hook kPlaceOf[] = {{0x3CD0560, 16, 0x27A4359B9BD3264ull}, {0x3CD0510, 16, 0x53B8F673D4E6A848ull}};  // the second: the place and its number
+Native o_placeOf[2];
+template <int I> void hkPlaceOf(Call* c) {
+    const int32_t icon = c->argc >= 1 && c->ret ? static_cast<int32_t>(c->args[0]) : 0;
+    for (int i = 0; i < lots::kLots && icon > 0; i++)
+        if (g_made[i].id == icon) {
+            c->ret[0] = lots::kAll[i].place;
+            return;
+        }
+    o_placeOf[I](c);
+}
+constexpr Native kOurPlaceOf[] = {&hkPlaceOf<0>, &hkPlaceOf<1>};
+
+// The state of a place: the map says "Parking Full" for a garage whose state says so. The game keeps none for ours.
+constexpr Hook kFlags{0x3CD33E0, 16, 0x53B21A73D4E0C6C6ull};
+Native o_flags;
+void hkFlags(Call* c) {
+    o_flags(c);
+    const int lot = c->argc >= 1 && c->ret ? lots::byPlace(static_cast<uint32_t>(c->args[0])) : -1;
+    if (lot >= 0 && g_made[lot].full) c->ret[0] = 0x1081;  // as a full garage of the game's
+}
+
 // The way from a place up to the top of the map's groups, the place itself first: the map opens the groups on it one by one.
 // Ours are in no group, so theirs is the way of one of the game's garages, with our place at its start: of one the player owns
 // for an owned one of ours, else of one that is for sale.
@@ -145,9 +169,14 @@ bool untouched(uint8_t* gameBase, const Hook& h) {
 const char* onMap(uint8_t* gameBase) {
     bool clean = untouched(gameBase, kEntries) && untouched(gameBase, kPath);
     for (const Hook& h : kAbout) clean &= untouched(gameBase, h);
+    for (const Hook& h : kPlaceOf) clean &= untouched(gameBase, h);
+    clean &= untouched(gameBase, kFlags);
     if (!clean) return "another mod uses the same game code";
     for (int i = 0; i < kAbouts; i++)
         if (const char* why = host::hook(kAbout[i].at, reinterpret_cast<void*>(kOurs[i]), reinterpret_cast<void**>(&o_about[i]))) return why;
+    for (int i = 0; i < 2; i++)
+        if (const char* why = host::hook(kPlaceOf[i].at, reinterpret_cast<void*>(kOurPlaceOf[i]), reinterpret_cast<void**>(&o_placeOf[i]))) return why;
+    if (const char* why = host::hook(kFlags.at, reinterpret_cast<void*>(&hkFlags), reinterpret_cast<void**>(&o_flags))) return why;
     if (const char* why = host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries))) return why;
     return host::hook(kPath.at, reinterpret_cast<void*>(&hkPath), reinterpret_cast<void**>(&o_path));  // last: the map looks for ours only when the rest is in
 }
@@ -163,8 +192,15 @@ const char* answer(uint8_t* gameBase) {
 void keep(int lot, lots::Icon icon) {
     Made& m = g_made[lot];
     const int32_t old = m.id;
-    const bool there = exists(old);
-    if (there && m.icon == icon) return;
+    const uint32_t place = lots::kAll[lot].place;
+    const bool there = exists(old), was = m.full;
+    const bool full = icon == lots::Icon::owned && (host::native(0x89DBDF4C7826D5EEull, {place, 0}) & 0xFF) == 0xFF;  // _GET_LOT_INDEX_OF_ESTATE: its free spots, 255 for none
+    constexpr uint32_t kFull = 0xAAFEF267;  // the car beside the icon of a garage of the game's with no free spot
+    m.full = full;
+    if (there && m.icon == icon) {
+        if (full != was) host::native(full ? 0x40E921D099D2C9B5ull : 0xC2873E904FA62842ull, {static_cast<uint32_t>(old), kFull});  // BLIP_ADD_MODIFIER, BLIP_REMOVE_MODIFIER
+        return;
+    }
     if (there) {
         m.id = 0;
         alignas(16) int32_t id[4] = {old};
@@ -178,6 +214,7 @@ void keep(int lot, lots::Icon icon) {
     const uint32_t id = static_cast<uint32_t>(made);
     host::native(0xF812ADA38B08B2CDull, {id, kGarage, 0});  // SET_BLIP_SPRITE
     host::native(0xDDBB343E2839E45Eull, {id, l.place});     // _BLIP_SET_TEXT_BY_HASH: the lot's name
+    if (full) host::native(0x40E921D099D2C9B5ull, {id, kFull});
     m.id = made;
 }
 
