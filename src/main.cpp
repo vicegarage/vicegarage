@@ -1,6 +1,7 @@
 // ViceGarage: a garage of your own in the game's own garage system. A VISE plugin (entry.h).
 #include "entry.h"
 #include "backup.h"
+#include "cars.h"
 #include "game.h"
 #include "family.h"
 #include "host.h"
@@ -16,6 +17,7 @@ const char* start() {
     if (!property::supported()) return "this game build isn't supported (1.0.2.1 is needed)";
     if (!property::start()) return "its thread could not be started";
     menu::join(kVersion);
+    cars::join(kVersion);
     return nullptr;
 }
 

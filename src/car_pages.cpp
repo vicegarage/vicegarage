@@ -1,0 +1,161 @@
+#include "car_pages.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace car_pages {
+namespace {
+
+using family::Row;
+using garages::Car;
+using garages::Garage;
+using garages::Spot;
+using garages::View;
+
+template <size_t N, class... A> void put(char (&to)[N], const char* format, A... a) { snprintf(to, N, format, a...); }
+Row& blank(Row& r) {
+    r = Row{};
+    r.size = sizeof(Row);
+    return r;
+}
+const char* s(int n) { return n == 1 ? "" : "s"; }
+int movable(const View& v) { return static_cast<int>(std::count_if(v.cars.begin(), v.cars.end(), [](const Car& c) { return !c.story; })); }
+
+// "A, B and 3 more", as many as there is room for.
+std::string names(const std::vector<std::string>& all, size_t room) {
+    std::string r;
+    for (size_t i = 0; i < all.size(); i++) {
+        if (r.size() + all[i].size() + 2 > room) return r + " and " + std::to_string(all.size() - i) + " more";
+        r += (i ? ", " : "") + all[i];
+    }
+    return r;
+}
+
+void backupRow(Row& r, const View& v, const Backup& b) {
+    const int now = movable(v);
+    put(r.label, "Back up cars");
+    put(r.state, "%s", b.when.empty() ? "No backup yet" : b.when.c_str());
+    if (!now) return put(r.note, "This save has no cars to back up.");
+    r.does = family::kCanSelect;
+    put(r.select, "back up");
+    put(r.note, "Writes your cars to a file: paint, parts, plate and space. For this save and your others.");
+    if (!b.when.empty() && b.wrong.empty()) put(r.ask, "Replace the backup? It has %d car%s from %s. This save has %d car%s.", b.cars, s(b.cars), b.when.c_str(), now, s(now));
+}
+void restoreRow(Row& r, const Backup& b) {
+    const garages::Restore& w = b.restore;
+    put(r.label, "Restore cars");
+    if (b.when.empty() && b.wrong.empty()) return put(r.note, "There is no backup yet.");
+    if (!b.wrong.empty()) return put(r.note, "The backup can't be used: %s.", b.wrong.c_str());
+    const int n = static_cast<int>(w.cars.size());
+    put(r.state, "%d car%s in the backup", b.cars, s(b.cars));
+    if (!w.missing.empty()) return put(r.note, "You need the garages your cars were in. Missing: %s.", names(w.missing, 110).c_str());
+    if (w.noSpace) return put(r.note, "You need %d more free space%s in your garages.", w.noSpace, s(w.noSpace));
+    if (!n) return put(r.note, "All cars of the backup are in this save.");
+    r.does = family::kCanSelect;
+    put(r.select, "restore");
+    put(r.note, "Brings back the cars this save doesn't have. The others stay as they are.");
+    put(r.ask, "Bring back %d car%s? This save doesn't have %s. Your other cars stay as they are.", n, s(n), n == 1 ? "it" : "them");
+}
+
+}  // namespace
+
+std::string Pages::title(const View& v) const {
+    const Garage* g = v.garage(where_ == Where::toSpace ? to_ : garage_);
+    const int c = v.byNumber(number_);
+    switch (where_) {
+        case Where::garages: return "";
+        case Where::toGarage: return c < 0 ? "" : "Move the " + v.cars[c].name;
+        default: return g ? g->name : "";
+    }
+}
+
+int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
+    int n = 0;
+    if (where_ == Where::garages || where_ == Where::toGarage) {
+        for (const Garage& g : v.garages) {
+            if (n + 2 >= room) break;
+            Row& r = blank(out[n++]);
+            put(r.label, "%s", g.name.c_str());
+            put(r.state, "%d of %d space%s taken", v.taken(g.item), g.spaces, s(g.spaces));
+            r.does = family::kCanSelect | family::kOpens;
+            put(r.select, "open");
+        }
+        if (where_ == Where::garages && n + 2 <= room) backupRow(blank(out[n]), v, b), restoreRow(blank(out[n + 1]), b), n += 2;
+        return n;
+    }
+    const bool to = where_ == Where::toSpace;
+    const Garage* g = v.garage(to ? to_ : garage_);
+    const int mine = v.byNumber(number_);
+    for (int i = 0; g && i < g->spaces && n < room; i++) {
+        Row& r = blank(out[n++]);
+        const int c = v.carAt(g->item, i);
+        put(r.label, "%d  %s", i + 1, c < 0 ? "Empty" : v.cars[c].name.c_str());
+        if (c >= 0) put(r.value, "%s", v.cars[c].plate.c_str());
+        if (c >= 0 && v.cars[c].story) {
+            put(r.value, "Stays"), put(r.note, "The story keeps this car here.");
+        } else if (!to && c >= 0) {
+            r.does = family::kCanSelect | family::kOpens;
+            put(r.select, "open");
+        } else if (to && c == mine && c >= 0) {
+            put(r.value, "Here now");
+        } else if (to && mine >= 0) {
+            r.does = family::kCanSelect;
+            put(r.select, c < 0 ? "move it here" : "swap them");
+            const Car& m = v.cars[mine];
+            const Garage* from = v.garage(m.garage);
+            if (c >= 0) put(r.ask, "Swap with the %s? It goes to space %d at %s.", v.cars[c].name.c_str(), m.space + 1, from ? from->name.c_str() : "its garage");
+        }
+    }
+    return n;
+}
+
+void Pages::home() { go(Where::garages, 0); }
+void Pages::show(Spot to) { garage_ = to.garage, go(Where::spaces, to.space); }
+
+void Pages::check(const View& v) {
+    if ((where_ == Where::toGarage || where_ == Where::toSpace) && (v.byNumber(number_) < 0 || v.cars[v.byNumber(number_)].space < 0 || (where_ == Where::toSpace && !v.garage(to_)))) go(Where::spaces, 0);
+    if (where_ == Where::spaces && !v.garage(garage_)) home();
+}
+
+Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
+    const auto indexOf = [&](uint32_t item) {
+        for (size_t i = 0; i < v.garages.size(); i++)
+            if (v.garages[i].item == item) return static_cast<int>(i);
+        return 0;
+    };
+    const int garages = static_cast<int>(v.garages.size());
+    if (key == family::kOpen) return home(), Do{};
+    if (key == family::kBack) {
+        const int c = v.byNumber(number_);
+        if (where_ == Where::spaces) go(Where::garages, indexOf(garage_));
+        else if (where_ == Where::toGarage) go(Where::spaces, c < 0 ? 0 : v.cars[c].space);
+        else if (where_ == Where::toSpace) go(Where::toGarage, indexOf(to_));
+        return {};
+    }
+    if (key != family::kSelect || busy || row < 0) return {};
+    switch (where_) {
+        case Where::garages:
+            if (row < garages) garage_ = v.garages[row].item, go(Where::spaces, 0);
+            else if (row == garages && movable(v)) return {Do::backup};
+            else if (row == garages + 1 && b.wrong.empty() && b.restore.possible()) return {Do::restore};
+            return {};
+        case Where::spaces: {
+            const int c = v.carAt(garage_, row);
+            if (c >= 0 && !v.cars[c].story) number_ = v.cars[c].number, go(Where::toGarage, indexOf(garage_));
+            return {};
+        }
+        case Where::toGarage:
+            if (row < garages) {
+                to_ = v.garages[row].item;
+                const int c = v.byNumber(number_), free = v.firstFree(to_);
+                go(Where::toSpace, c >= 0 && v.cars[c].garage == to_ ? v.cars[c].space : free < 0 ? 0 : free);
+            }
+            return {};
+        default:
+            if (garages::move(v, number_, {to_, row}).empty()) return {};
+            return {Do::move, number_, {to_, row}};
+    }
+}
+
+}  // namespace car_pages

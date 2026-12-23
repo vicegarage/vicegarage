@@ -1,0 +1,43 @@
+// The Cars tab of the app: its pages, their rows, and what a press does. Nothing of the game in here.
+#pragma once
+#include <string>
+
+#include "family.h"
+#include "garage_rules.h"
+
+namespace car_pages {
+
+struct Backup {  // the file, as the first page shows it
+    std::string when;     // empty: there is none
+    std::string wrong;    // why it can't be used
+    int cars = 0;
+    garages::Restore restore;
+};
+struct Do {
+    enum What { nothing, move, backup, restore } what = nothing;
+    uint32_t number = 0;
+    garages::Spot to;
+};
+
+class Pages {
+public:
+    // A press on a row. busy: something is being done, and only going back works.
+    Do press(const garages::View&, const Backup&, int row, int key, bool busy);
+    int rows(const garages::View&, const Backup&, family::Row* out, int room) const;
+    std::string title(const garages::View&) const;  // empty on the first page
+    int page() const { return page_; }    // another number for every page shown
+    int focus() const { return focus_; }  // the row to start on
+    bool first() const { return where_ == Where::garages; }
+    void show(garages::Spot);  // the page of that garage, on that space
+    void home();
+    // The cars or garages may be other ones now: back to a page that there still is.
+    void check(const garages::View&);
+private:
+    enum class Where { garages, spaces, toGarage, toSpace };
+    void go(Where w, int focus) { where_ = w, focus_ = focus, page_++; }
+    Where where_ = Where::garages;
+    uint32_t garage_ = 0, to_ = 0, number_ = 0;
+    int page_ = 1, focus_ = 0;
+};
+
+}  // namespace car_pages

@@ -3,6 +3,8 @@
 #pragma once
 #include <windows.h>
 
+#include <cstdint>
+
 namespace property {
 bool supported();  // the game build is the one the mod was made for
 bool start();      // when the loader starts the mod: the records must be there before a save loads
@@ -11,4 +13,6 @@ void script();     // puts the lots on sale as the player gets to the homes, and
 
 // Script only. A lot is numbered as in lots.h.
 bool owned(int lot);
+// Script only. Cars came to that garage, ours or the game's, or left it, by way of the app: if the player is near, it is filled anew.
+void carsChanged(uint32_t property);
 }  // namespace property

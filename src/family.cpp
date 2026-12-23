@@ -18,18 +18,19 @@ namespace {
 constexpr const char* kNames[] = {"vicegarage.app.mine", "vicegarage.app.ask", "vicegarage.app.press", "vicegarage.app.here", "vicegarage.app.hello"};
 enum { kMine, kAsk, kPress, kHere, kHello, kNamed };
 constexpr char kGone[] = "vicegarage.app.gone", kSection[] = "vicegarage.app.section";
-constexpr int kRows = 32;
+constexpr int kRows = 160, kSections = 2;
 constexpr int kScriptId = 101, kIconId = 102, kSplashId = 103;  // app.rc
 
-Section* g_mine;
+Section* g_mine;  // the mod's own section, the first of these
+struct Mine { Section* s; char last[32768]; size_t lastLen; } g_all[kSections];
+int g_count = 0;
 vise_handle_t g_subs[kNamed]{};
 bool g_leaving, g_subscribed, g_asked, g_heardScript, g_told, g_otherFirst;
 ULONGLONG g_firstKeep, g_nextSend;
 wchar_t g_script[MAX_PATH], g_icon[MAX_PATH], g_splash[MAX_PATH], g_iconDir[MAX_PATH];
 char g_iconName[96], g_splashName[96];  // the pictures as the script names them, under VISE's scripts folder
 Row g_rows[kRows];
-char g_out[32768], g_last[32768];
-size_t g_lastLen;
+char g_out[32768];
 
 vise_str_view_t view(const char* s) { return {s, strlen(s)}; }
 void say(const char* what, const char* more = "") {
@@ -42,21 +43,25 @@ bool emit(const char* name, const char* json, size_t len) {
     const vise_host_api_v1* a = host::api();
     return a && a->emit_event && a->emit_event(a->ctx, view(name), {json, len}, 0) == VISE_OK;
 }
-void emitMod(const char* name) {
+void emitMod(const char* name, const Section* s = g_mine) {
     char b[96];
-    const int n = snprintf(b, sizeof(b), "{\"v\":%d,\"mod\":\"%s\"}", wire::kVersion, g_mine->name);
+    const int n = snprintf(b, sizeof(b), "{\"v\":%d,\"mod\":\"%s\"}", wire::kVersion, s->name);
     emit(name, b, static_cast<size_t>(n));
 }
 
 // The section as it is now, when it changed or when asked to.
-void send(bool always) {
-    int32_t n = g_mine->rows(g_rows, kRows);
+void send(Mine& m, bool always) {
+    int32_t n = m.s->rows(g_rows, kRows);
     if (n < 0) n = 0;
     if (n > kRows) n = kRows;
-    const size_t len = wire::sectionJson(*g_mine, g_rows, n, g_out, sizeof(g_out));
+    const size_t len = wire::sectionJson(*m.s, g_rows, n, g_out, sizeof(g_out));
     if (!len) return say("the section is too big to send");
-    if (!always && len == g_lastLen && !memcmp(g_out, g_last, len)) return;
-    if (emit(kSection, g_out, len)) memcpy(g_last, g_out, len), g_lastLen = len;  // refused: sent again at the next look
+    if (!always && len == m.lastLen && !memcmp(g_out, m.last, len)) return;
+    if (emit(kSection, g_out, len)) memcpy(m.last, g_out, len), m.lastLen = len;  // refused: sent again at the next look
+}
+void sendAll(bool always) {
+    for (int i = 0; i < g_count; i++)
+        if (always || !g_all[i].s->pages) send(g_all[i], always);
 }
 
 void VISE_CALL heard(void* user, vise_str_view_t, vise_str_view_t payload) {
@@ -71,14 +76,17 @@ void VISE_CALL heard(void* user, vise_str_view_t, vise_str_view_t payload) {
         break;
     case kAsk:
         g_heardScript = g_asked = true;
-        send(true);
+        sendAll(true);
         break;
     case kPress: {
         wire::Press p;
-        if (!wire::readPress(in, payload.len, p) || strcmp(p.mod, g_mine->name)) break;
-        const int32_t n = g_mine->rows(g_rows, kRows);
-        if (p.row < n) g_mine->press(p.row, p.key);
-        send(false);
+        if (!wire::readPress(in, payload.len, p)) break;
+        for (int i = 0; i < g_count; i++) {
+            Section& s = *g_all[i].s;
+            if (strcmp(p.mod, s.name)) continue;
+            if (s.pages) s.press(p.row, p.key);  // it says itself when it has changed
+            else if (p.key != kBack && p.key != kOpen && p.row < s.rows(g_rows, kRows)) s.press(p.row, p.key), send(g_all[i], false);
+        }
         break;
     }
     case kHello:  // VISE runs our scripts. After a reload of this mod its own copy runs on: the file is written anew only when it changed
@@ -167,16 +175,25 @@ void writeScript() {
 }  // namespace
 
 void join(Section* mine) {
+    if (g_count == kSections) return;
+    g_all[g_count++].s = mine;
+    if (g_mine) return;
     g_mine = mine;
     writeScript();
     subscribe();
+}
+
+void changed(Section* s) {
+    if (!g_asked || g_leaving) return;
+    for (int i = 0; i < g_count; i++)
+        if (g_all[i].s == s) send(g_all[i], false);
 }
 
 void keep() {
     if (!g_mine) return;
     if (!g_subscribed) subscribe();
     const ULONGLONG now = GetTickCount64();
-    if (g_asked && now >= g_nextSend) g_nextSend = now + 500, send(false);
+    if (g_asked && now >= g_nextSend) g_nextSend = now + 500, sendAll(false);
     if (g_heardScript || g_told || g_otherFirst) return;
     uint64_t half = 0;
     const uint64_t player = host::native(0x6471F11FF69D8A77ull, {}, &half);  // PLAYER_PED_ID
@@ -194,14 +211,14 @@ void leave() {
     const vise_host_api_v1* a = host::api();
     g_leaving = true;
     if (g_subscribed) {
-        emitMod(kGone);
+        for (int i = g_count; i-- > 0;) emitMod(kGone, g_all[i].s);
         for (vise_handle_t& h : g_subs)
             if (a && a->unsubscribe_event && (h.id || h.generation)) a->unsubscribe_event(a->ctx, h), h = {};
     }
     if (g_script[0]) DeleteFileW(g_script);
     if (g_splash[0]) DeleteFileW(g_splash);
     if (g_icon[0]) DeleteFileW(g_icon), RemoveDirectoryW(g_iconDir);
-    g_mine = nullptr;
+    g_mine = nullptr, g_count = 0;
 }
 
 }  // namespace family

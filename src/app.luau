@@ -2,8 +2,9 @@
 -- scripts folder with lines on top: MOD, its own name, ICON, the app's tile, and SPLASH, the picture shown as it opens. All copies run; they agree which one shows
 -- the app (the newest BUILD, then the first name), and every mod sends that one its section over the event bus (family_wire.h).
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
--- tab for each mod, a page for a row with a price or more to say, and a page for its question. Pad and keyboard both work.
-local BUILD = 10  -- this script's own: raise it with every change, so the newest copy shows the app
+-- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
+-- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
+local BUILD = 12  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -149,6 +150,8 @@ local asking, yes = false, false
 local function press(mod: string, i: number, key: string)
     ev.emit("vicegarage.app.press", { v = V, mod = mod, row = i - 1, key = key })
 end
+-- A section with pages of its own starts on its first one, with its rows as they are now.
+local function comes(s: any) if s and s.pages then press(s.mod, 1, "open") end end
 local function selects(r: any): boolean return clean(r.select) ~= "" end
 local function hasPage(r: any): boolean return (r.change and r.slider) or (not r.change and not selects(r) and clean(r.note) ~= "") end
 -- What can be chosen on a row's page.
@@ -219,7 +222,8 @@ local function tallOf(r: any): number
 end
 local GAP = 14
 
-local function listPage(s: any, all: { any })
+local head: (string) -> ()
+local function tabs(s: any, all: { any })
     words("ViceGarage", LEFT, 46, 25, "bold", WHITE)
     local x = LEFT
     for _, one in ipairs(all) do
@@ -229,6 +233,16 @@ local function listPage(s: any, all: { any })
         x += w + 36
     end
     if #all > 1 then words(Input.name("tab_left") .. " / " .. Input.name("tab_right"), LEFT + WIDE, 104, 15, "plain", GREY, "right") end
+end
+
+local function listPage(s: any, all: { any })
+    local title, said = clean(s.title), clean(s.said)
+    if title ~= "" then head(title) else tabs(s, all) end
+    local TOP, BOTTOM = if title ~= "" then 112 else TOP, if said ~= "" then BOTTOM - 62 else BOTTOM
+    if said ~= "" then
+        Draw.rect(0, BOTTOM + 28, 618, 1080 - BOTTOM - 28, CARD)
+        words(said, LEFT, BOTTOM + 48, 17, "bold", PINK, nil, WIDE)
+    end
     local rows, chosen = s.rows, at[s.mod]
     if #rows == 0 then
         words("Nothing to set up yet.", LEFT, TOP + 20, 17, "plain", GREY)
@@ -259,6 +273,10 @@ local function listPage(s: any, all: { any })
             taken = words(value, LEFT + WIDE - 46, mid - 9, 17, "bold", PINK, "right", 250) + 24
             Draw.shape("chevron_left", LEFT + WIDE - 46 - taken, mid - 11, 22, 22, PINK)
             taken += 30
+        elseif r.open then
+            Draw.shape("chevron_right", LEFT + WIDE - 40, mid - 11, 22, 22, GREY)
+            taken = 24
+            if value ~= "" then taken += words(value, LEFT + WIDE - 50, mid - 8, 16, "plain", GREY, "right", 200) end
         elseif value ~= "" then
             taken = words(value, LEFT + WIDE - 22, mid - 10, 19, "bold", if instead then PINK else WHITE, "right", 260)
         end
@@ -267,12 +285,12 @@ local function listPage(s: any, all: { any })
             words(clean(r.label), LEFT + 22, y + 24, 20, "bold", WHITE, nil, room)
             words(under, LEFT + 22, y + 65, 16, "plain", GREY, nil, room)
         else
-            words(clean(r.label), LEFT + 22, mid - 9, 18, "plain", WHITE, nil, room)
+            words(clean(r.label), LEFT + 22, mid - 9, 18, "plain", if s.pages and not r.open and not selects(r) then GREY else WHITE, nil, room)
         end
         y += tall + GAP
     end
     if from > 1 then Draw.shape("tri_down", 300, TOP - 20, 18, 10, GREY, 180) end
-    if last < #rows then Draw.shape("tri_down", 300, 1060, 18, 10, GREY) end
+    if last < #rows then Draw.shape("tri_down", 300, BOTTOM + 10, 18, 10, GREY) end
     -- What the chosen row does, where the list leaves room for it.
     local note = clean(rows[chosen].note)
     if last == #rows and from == 1 and note ~= "" and Draw.count() + #note < PIECES and y + 10 + lines(note, LEFT, 0, 16, "plain", GREY, WIDE, true) < BOTTOM then
@@ -280,7 +298,7 @@ local function listPage(s: any, all: { any })
     end
 end
 
-local function head(t: string)
+head = function(t: string)
     Draw.shape("chevron_left", LEFT - 6, 42, 32, 32, WHITE)
     words(t, LEFT + 38, 47, 23, "bold", WHITE, nil, WIDE - 40)
 end
@@ -394,10 +412,19 @@ local function buttons()
     else
         local turn = if Input.pressed("tab_right") then 1 elseif Input.pressed("tab_left") then -1 else 0
         if turn ~= 0 and #all > 1 then
-            tab = all[((table.find(all, s) or 1) - 1 + turn) % #all + 1].mod
+            local to = all[((table.find(all, s) or 1) - 1 + turn) % #all + 1]
+            tab = to.mod
+            comes(to)
             return
         end
-        if back then return close() end
+        if back then
+            if clean(s.title) ~= "" then return press(tab, 1, "back") end
+            return close()
+        end
+        if s.pages and side then  -- a long page: eight rows on, or back
+            at[tab] = math.clamp(at[tab] + (if side == "right" then 8 else -8), 1, math.max(1, #s.rows))
+            return
+        end
         local i = (at[tab] - 1 + step) % math.max(1, #s.rows) + 1  -- round from the last row to the first and back
         at[tab] = i
         local one = s.rows[i]
@@ -425,6 +452,7 @@ local function start(dt: number)
         splash = if type(k) == "string" then k else ""
         if splash == "" then say("no splash: " .. tostring(why)) end
     end
+    for _, s in pairs(sections) do comes(s) end
     Input.poll(dt)
     Input.settle()  -- the press that opened the app
 end
@@ -487,6 +515,11 @@ end)
 ev.on("vicegarage.app.section", function(p: any)
     if not owner or type(p) ~= "table" or type(p.mod) ~= "string" or type(p.rows) ~= "table" then return end
     if (tonumber(p.v) or 0) ~= V then return end
+    local was = sections[p.mod]
+    if p.pages and (not was or was.page ~= p.page) then  -- another page: from the row it says
+        at[p.mod], first[p.mod] = (tonumber(p.focus) or 0) + 1, nil
+        if inside and inside.mod == p.mod then inside, asking = nil, false end
+    end
     sections[p.mod] = p
 end)
 

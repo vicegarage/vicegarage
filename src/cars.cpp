@@ -1,0 +1,253 @@
+#include "cars.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "calls.h"
+#include "car_file.h"
+#include "car_pages.h"
+#include "family.h"
+#include "game.h"
+#include "garages.h"
+#include "looks.h"
+#include "property.h"
+#include "records.h"
+#include "settings.h"
+
+namespace cars {
+namespace {
+
+using car_pages::Do;
+using garages::Car;
+using garages::Spot;
+using garages::View;
+
+constexpr wchar_t kFile[] = L"\\ViceGarage cars.txt", kBefore[] = L"\\ViceGarage cars (before).txt", kFresh[] = L"\\ViceGarage cars.new";
+constexpr uint32_t kNumber = 0x45EEBD7D;  // what the game writes on a registered vehicle: the number of its item
+
+// What the script and the thread for the disk hand each other.
+SRWLOCK g_lock = SRWLOCK_INIT;
+struct Disk {
+    std::string write;     // to be written
+    bool read = true;      // to be read, also after writing
+    bool done = false;     // file, wrong and failed are new
+    bool failed = false;   // it could not be written
+    car_file::File file;
+    std::string wrong;     // why the file can't be used
+} g_disk;
+std::atomic<bool> g_work{true};
+
+struct Press { int row, key; };
+std::vector<Press> g_presses;  // from the app; all on the game's script thread
+struct {
+    View view;
+    car_file::File file;
+    car_pages::Backup backup;
+    car_pages::Pages pages;
+    Do doing;
+    size_t next = 0;  // which car of a restore is next
+    int brought = 0;
+    garages::Restore plan;
+    bool writing = false;
+} g;
+
+int32_t rows(family::Row* out, int32_t room) { return g.pages.rows(g.view, g.backup, out, room); }
+void press(int32_t row, int32_t key) {
+    if (!g.doing.what && !g.writing && g_presses.size() < 16) g_presses.push_back({row, key});
+}
+family::Section g_section{sizeof(family::Section), -1, "ViceGarageCars", "", rows, press};
+
+void say(const std::string& what) { snprintf(g_section.said, sizeof(g_section.said), "%s", what.c_str()); }
+void show() {
+    g_section.page = g.pages.page(), g_section.focus = g.pages.focus();
+    snprintf(g_section.title, sizeof(g_section.title), "%s", g.pages.title(g.view).c_str());
+    family::changed(&g_section);
+}
+void look(uint8_t* base) {
+    garages::read(base, g.view);
+    g.backup.restore = g.backup.wrong.empty() && !g.file.view.cars.empty() ? garages::restore(g.view, g.file.view) : garages::Restore{};
+    g.pages.check(g.view);
+}
+std::string spotName(Spot s) {
+    const garages::Garage* at = g.view.garage(s.garage);
+    return "space " + std::to_string(s.space + 1) + " at " + (at ? at->name : "the garage");
+}
+
+// Whether the player sits in one of these cars: it can't be taken from under them.
+bool sitsIn(const std::vector<garages::Step>& steps) {
+    const calls::Handle v = calls::vehicleOf(calls::player());
+    if (!v || !(host::native(0xCB9B2320262E3240ull, {v.a, v.b, kNumber}) & 0xFF)) return false;  // DECOR_EXIST_ON
+    const uint32_t n = static_cast<uint32_t>(host::native(0x889D0264BB249D8Dull, {v.a, v.b, kNumber}));  // DECOR_GET_INT
+    for (const garages::Step& s : steps)
+        if (s.number == n) return true;
+    return false;
+}
+void move(uint8_t* base, const Do& d) {
+    const std::vector<garages::Step> steps = garages::move(g.view, d.number, d.to);
+    if (steps.empty()) return say("That car is not there any more.");
+    if (sitsIn(steps)) return say("Get out of the car first.");
+    const View was = g.view;
+    const Car car = was.cars[was.byNumber(d.number)];
+    size_t done = 0;
+    while (done < steps.size() && garages::carry(base, steps[done])) done++;
+    if (done < steps.size()) {  // back where they were, the last one first
+        for (size_t i = done; i-- > 0;) {
+            const Car& c = was.cars[was.byNumber(steps[i].number)];
+            garages::carry(base, {c.number, i ? Spot{c.garage, c.space} : Spot{car.garage, car.space}});
+        }
+        game::logf("%08X could not be moved to space %d of %08X: step %d was refused", car.key, d.to.space + 1, d.to.garage, static_cast<int>(done) + 1);
+        return say("The game refused. Nothing was moved.");
+    }
+    game::logf("%08X (%08X) moved from space %d of %08X to space %d of %08X%s", car.key, car.number, car.space + 1, car.garage, d.to.space + 1, d.to.garage, steps.size() > 1 ? ", and the car there to its space" : "");
+    say("The " + car.name + (steps.size() > 1 ? " swapped to " : " is in ") + spotName(d.to) + ".");
+    property::carsChanged(d.to.garage);
+    if (car.garage != d.to.garage) property::carsChanged(car.garage);
+    g.pages.show(d.to);
+}
+void backUp(uint8_t* base) {
+    car_file::File f;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char when[40];
+    snprintf(when, sizeof(when), "%d %s %d, %02d:%02d", t.wDay, kMonths[(t.wMonth + 11) % 12], t.wYear, t.wHour, t.wMinute);
+    f.when = when, f.view = g.view, f.looks.resize(f.view.cars.size());
+    for (size_t i = 0; i < f.looks.size(); i++)
+        if (!looks::read(base, f.view.cars[i].look, f.looks[i])) game::logf("%08X can't be backed up: the game has no look for it", f.view.cars[i].key);
+    std::string text = car_file::write(f);
+    AcquireSRWLockExclusive(&g_lock);
+    g_disk.write = std::move(text);
+    ReleaseSRWLockExclusive(&g_lock);
+    g.writing = true, g_work = true;
+}
+// One car a frame or so. True when it is over.
+bool restoreNext(uint8_t* base) {
+    if (g.next < g.plan.cars.size()) {
+        const garages::Restore::One& one = g.plan.cars[g.next++];
+        const Car& c = g.file.view.cars[one.car];
+        const bool ok = garages::bring(base, c, g.file.looks[one.car], one.to);
+        g.brought += ok;
+        game::logf("%08X (%08X) %s space %d of %08X", c.key, c.number, ok ? "is back, in" : "could not be brought back to", one.to.space + 1, one.to.garage);
+        if (g.next < g.plan.cars.size()) return say("Bringing back car " + std::to_string(g.next + 1) + " of " + std::to_string(g.plan.cars.size()) + "..."), false;
+    }
+    const int left = static_cast<int>(g.plan.cars.size()) - g.brought;
+    say(std::to_string(g.brought) + (g.brought == 1 ? " car is back." : " cars are back.") + (left ? " " + std::to_string(left) + " could not be brought back." : ""));
+    for (const garages::Garage& x : g.view.garages)
+        for (const garages::Restore::One& one : g.plan.cars)
+            if (one.to.garage == x.item) {
+                property::carsChanged(x.item);
+                break;
+            }
+    return true;
+}
+
+void takeFile() {
+    if (g_work) return;  // the disk is at it
+    AcquireSRWLockExclusive(&g_lock);
+    const bool done = g_disk.done, failed = g_disk.failed;
+    if (done) g.file = std::move(g_disk.file), g.backup.wrong = g_disk.wrong, g_disk.done = false, g_disk.file = {};
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!done) return;
+    g.backup.when = g.file.when, g.backup.cars = static_cast<int>(g.file.view.cars.size());
+    if (g.writing) say(failed ? "The file could not be written. Nothing was backed up." : std::to_string(g.backup.cars) + (g.backup.cars == 1 ? " car is backed up." : " cars are backed up.")), g.writing = false;
+}
+
+std::string slurp(const std::wstring& path) {
+    std::string t;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") || !f) return t;
+    char b[4096];
+    for (size_t n; (n = fread(b, 1, sizeof(b), f)) > 0 && t.size() < (16u << 20);) t.append(b, n);
+    fclose(f);
+    return t;
+}
+
+}  // namespace
+
+void join(const char* version) {
+    snprintf(g_section.version, sizeof(g_section.version), "%s", version);
+    g_section.pages = true;
+    family::join(&g_section);
+}
+
+void saveLoaded() {
+    g.doing = {}, g.view = {}, g.pages.home(), g_presses.clear();
+    say("");
+}
+
+void disk() {
+    if (!g_work) return;
+    AcquireSRWLockExclusive(&g_lock);
+    const std::string text = std::move(g_disk.write);
+    const bool read = g_disk.read || !text.empty();
+    g_disk.write.clear(), g_disk.read = false;
+    ReleaseSRWLockExclusive(&g_lock);
+    const std::wstring folder = settings::folder();
+    bool failed = false;
+    if (!text.empty()) {  // whole or not at all; the one before stays, once more
+        FILE* f = nullptr;
+        failed = _wfopen_s(&f, (folder + kFresh).c_str(), L"wb") || !f;
+        if (!failed) {
+            failed = fwrite(text.data(), 1, text.size(), f) != text.size();
+            failed = fclose(f) != 0 || failed || slurp(folder + kFresh) != text;
+        }
+        if (!failed) {
+            MoveFileExW((folder + kFile).c_str(), (folder + kBefore).c_str(), MOVEFILE_REPLACE_EXISTING);
+            failed = !MoveFileExW((folder + kFresh).c_str(), (folder + kFile).c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+        game::logf(failed ? "the cars could not be written to a file" : "the cars are backed up in %ls", (folder + kFile).c_str());
+    }
+    if (read) {
+        const std::string now = slurp(folder + kFile);
+        car_file::File file;
+        const char* wrong = now.empty() ? nullptr : car_file::read(now, file);
+        if (wrong) game::logf("the file with the backed up cars can't be used: %s", wrong), file = {};
+        AcquireSRWLockExclusive(&g_lock);
+        g_disk.file = std::move(file), g_disk.wrong = wrong ? wrong : "", g_disk.failed = failed, g_disk.done = true;
+        ReleaseSRWLockExclusive(&g_lock);
+    }
+    g_work = false;
+}
+
+void tick(uint8_t* base) {
+    if (g_presses.empty() && !g.doing.what && !g.writing) return;
+    if (g.writing) {
+        takeFile();
+        if (g.writing) return;
+        look(base), show();
+        return;
+    }
+    if (g.doing.what) {
+        if (g.doing.what != Do::backup) {
+            const records::Can can = records::ask();
+            if (can == records::Can::soon) return;
+            if (can == records::Can::no) return g.doing = {}, say("The game isn't ready for this. Try again in a moment."), show();
+        }
+        if (g.doing.what == Do::restore) {
+            if (!restoreNext(base)) return show();
+        } else if (g.doing.what == Do::move) {
+            move(base, g.doing);
+        } else {
+            backUp(base);
+        }
+        g.doing = {};
+        look(base), show();
+        return;
+    }
+    takeFile();
+    const Press p = g_presses.front();
+    g_presses.erase(g_presses.begin());
+    say("");
+    look(base);
+    g.doing = g.pages.press(g.view, g.backup, p.row, p.key, false);
+    if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
+    if (g.doing.what == Do::move) say("Moving...");
+    show();
+}
+
+}  // namespace cars

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "bays.h"
+#include "cars.h"
 #include "game.h"
 #include "host.h"
 #include "listing.h"
@@ -950,6 +951,7 @@ DWORD WINAPI keepRows(void* module) {
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
             settings::save();
+            cars::disk();
             Sleep(5);
         }
         settings::save();
@@ -1183,6 +1185,53 @@ Garage garageAt(uint32_t place, float x, float y) {
     return g;
 }
 
+// A garage whose cars were moved about in the app while the player is near it: the game puts a garage's cars out on arrival only, so it hears that the
+// player left and, a moment later, that they came. Not while the player sits in a vehicle: it could be one of those.
+constexpr uint32_t kHome5 = 0x01C675FB;
+class Refill {
+public:
+    void ask(uint32_t item) {
+        if (std::find(asked_.begin(), asked_.end(), item) == asked_.end()) asked_.push_back(item);
+    }
+    void forget() { asked_.clear(), back_.clear(); }
+    // atLot: does it for one of the lots without an area.
+    template <class F> void look(ULONGLONG now, float x, float y, F&& atLot) {
+        if (!back_.empty() && now >= when_) {
+            for (const Said& s : back_) o_enter(s.place, s.kind, s.who, s.area);
+            back_.clear();
+        }
+        if (asked_.empty() || !back_.empty() || !ours(kPlaces)) return;
+        uint64_t half = 0, other = 0;
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);       // PLAYER_PED_ID
+        if (call(0xE5D157829F6B52FEull, {player, half, 0}, &other) || other) return;  // GET_VEHICLE_PED_IS_USING
+        const uint32_t item = asked_.back();
+        asked_.pop_back();
+        const int lot = lots::byItem(item);
+        if (lot >= 0 && lot != kTower) return atLot(lot);
+        if (item == kAll[kTower].item || item == kHome5) {
+            AcquireSRWLockShared(&g_towerLock);
+            const uint32_t place = towerGarage();
+            if ((place == kTowerPlace) == (item == kHome5))
+                for (const Arrival& a : g_arrivals)
+                    if (a.in) back_.push_back({place, a.kind, a.who, a.area});
+            ReleaseSRWLockShared(&g_towerLock);
+        }
+        if (lot < 0) {
+            Neighbour near_[8];
+            for (int i = 0, n = neighbours(near_); i < n; i++)
+                if (!near_[i].held && garageAt(near_[i].place, x, y).item == item) back_.push_back({near_[i].place, kNear, near_[i].who, near_[i].area});
+        }
+        for (size_t i = back_.size(); i-- > 0;) o_leave(back_[i].place, back_[i].kind, back_[i].who, back_[i].area);
+        when_ = now + 700;
+        if (!back_.empty()) game::logf("the cars of the garage %08X changed: put out anew", item);
+    }
+private:
+    struct Said { uint32_t place, kind, who, area; };
+    std::vector<uint32_t> asked_;
+    std::vector<Said> back_;
+    ULONGLONG when_ = 0;
+} g_refill;
+
 // The lots without an area on the map: says to the game what it says by itself at the tower, when the player comes and goes.
 class AtLots {
 public:
@@ -1215,6 +1264,12 @@ private:
         memcpy(&height, &z, sizeof(height));
         if (p[0] == 0 && p[1] == 0) return;
         changeFloors(lots::upTop(height, g_upTop));
+        g_refill.look(now, p[0], p[1], [&](int lot) {
+            if (at_.lot != lot) return;
+            untell(at_.lot, at_.who);
+            game::logf("the cars at the lot by home %d changed in the app: put out anew", kAll[lot].home);
+            at_ = {};
+        });
         int here = lots::nearLot(p[0], p[1], at_.lot);
         if (here >= 0 && !g_owned[here]) here = -1;
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
@@ -1326,6 +1381,7 @@ void stop() {
 }
 
 bool owned(int lot) { return ownsLot(lot); }
+void carsChanged(uint32_t item) { g_refill.ask(item); }
 
 void script() {
     for (bool told = false; !g_ready || !g_hooked; host::wait(0)) {
@@ -1361,11 +1417,13 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
+            g_refill.forget(), cars::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
         at.letGo();
         taken.look(now);
+        if (gate.settled()) cars::tick(g_base);
         if (now < look) continue;
         look = now + 500;
         uint64_t half = 0;  // a handle is two values

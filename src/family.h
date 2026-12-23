@@ -6,9 +6,10 @@
 
 namespace family {
 
-enum Key : int32_t { kNone, kUp, kDown, kLeft, kRight, kSelect, kBack };
-// What a row does: something on Select, another value on Left and Right, and whether that value is drawn as a slider at place.
-enum : uint32_t { kCanSelect = 1, kCanChange = 2, kSlider = 4 };
+enum Key : int32_t { kNone, kUp, kDown, kLeft, kRight, kSelect, kBack, kOpen };  // kOpen: the section with pages has come into view
+// What a row does: something on Select, another value on Left and Right, whether that value is drawn as a slider at place, and whether Select
+// leads to another page of the section.
+enum : uint32_t { kCanSelect = 1, kCanChange = 2, kSlider = 4, kOpens = 8 };
 
 struct Row {
     uint32_t size, does;
@@ -26,9 +27,15 @@ struct Section {
     // Called from VISE's script thread. row is the number in this section.
     int32_t (*rows)(Row* out, int32_t room);
     void (*press)(int32_t row, int32_t key);  // kLeft, kRight or kSelect, the question answered with yes
+    // A section with pages of its own: rows gives those of the page shown now, and press also hears kBack (while title is not empty) and kOpen,
+    // both with row 0. It is sent only after changed(). page: another number for every page; focus: the row it starts on; said: a line at the bottom.
+    bool pages = false;
+    int32_t page = 0, focus = 0;
+    char title[64] = {}, said[120] = {};
 };
 
-void join(Section* mine);  // once, at the start. Stays where it is until leave
+void join(Section* mine);  // at the start, the mod's own section first, then others of it. Stay where they are until leave
+void changed(Section*);    // a section with pages has other rows now. From the mod's script
 void keep();               // from the mod's script, every frame
 void leave();              // before the mod is unloaded
 
