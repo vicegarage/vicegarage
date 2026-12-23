@@ -31,7 +31,9 @@ your cars first, and its picture has a star. Until you choose one yourself, the 
 
 <p align="center"><img src="images/realty-app.jpg" width="800" alt="The realty app: a lot on sale, the Buy button, the star and Set Priority"></p>
 
-The lots are on the map too, with the cars you keep there and how many spaces are empty.
+The lots are on the map too. Move the cursor over one to see its price, or the cars you keep there and how many spaces are empty.
+
+<p align="center"><img src="images/map-card.jpg" width="800" alt="The map with the cursor on Taco Bomb Lot, on sale for $7,500, and on Pegassi Tower, with the cars kept there"></p>
 
 <p align="center"><img src="images/lots-on-the-map.jpg" width="800" alt="The map with all four lots in the list"></p>
 
@@ -102,6 +104,8 @@ the priority, the way cars are parked and where they go are the same for all you
   register a car, or order one that's kept somewhere else, the car you had goes to the first free space there. When you order
   a car that's kept in a lot, the one you had takes its space. The game's delivery app doesn't say where each car is parked.
 - Your cars are put out as you arrive at a lot from a distance, as in the game's own garages.
+- The game only fills one garage at a time. When you are close to a lot and to the garage of one of your homes, the one nearest to you
+  has its cars out. The Y Parking Lot is right beside your 4th home, so there the two swap as you walk from one to the other.
 - The game's own random parked cars stay out of the spaces of a lot you own. Before you buy it, they park there as always.
 - It works together with mods that add items to the game, such as Wardrobe Studio (from 0.2.2 on), and with Parq. If Parq is installed
   as a VISE package, in the `packages` folder, you need ViceGarage 0.4.1 or later.
