@@ -26,8 +26,11 @@ uint8_t* g_base;
 Text* g_ours;  // one for each lot, and the line in the app. Never freed, as the game may keep a text
 std::atomic<void* const*> g_plain{nullptr};  // the functions of a plain text, from the first of the game's that comes by
 
+std::atomic<uint32_t> g_tables{0};  // the game's last lookup that found a text: where it looked
+std::atomic<void*> g_list{nullptr};
 Text* hkFind(uint32_t tables, void* list, uint32_t key) {
     Text* t = o_find(tables, list, key);
+    if (t && list) g_list.store(list, std::memory_order_relaxed), g_tables.store(tables, std::memory_order_relaxed);
     if (key == realty::kBuyText && t && g_plain && realty::priorityLine()) {
         g_ours[lots::kLots].functions = g_plain;
         return &g_ours[lots::kLots];
@@ -43,7 +46,33 @@ Text* hkFind(uint32_t tables, void* list, uint32_t key) {
     return &g_ours[lot];
 }
 
+// A text's second function writes where its words are at +0x18 of its third argument (kGetWords: a plain text).
+using Words = bool (*)(Text*, void*, uint8_t*);
+const char* wordsOf(Text* t) {
+    __try {
+        alignas(16) uint8_t r[0x40] = {};
+        reinterpret_cast<Words>(t->functions[1])(t, nullptr, r);
+        return *reinterpret_cast<const char* const*>(r + 0x18);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return nullptr;
+    }
+}
+
 }  // namespace
+
+bool text(uint32_t key, char* out, size_t room) {
+    void* const list = g_list.load();
+    if (!o_find || !list || !room) return false;
+    Text* t = o_find(g_tables.load(), list, key);
+    void* const* f = nullptr;
+    if (!t || !copy(&f, &t->functions, sizeof(f)) || !f) return false;
+    const char* w = wordsOf(t);
+    if (!w) return false;
+    size_t n = 0;
+    for (char ch = 0; n + 1 < room && copy(&ch, w + n, 1) && ch; n++) out[n] = ch;
+    out[n] = 0;
+    return n > 0;
+}
 
 const char* add(uint8_t* gameBase) {
     g_base = gameBase;

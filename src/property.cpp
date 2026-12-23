@@ -1,13 +1,17 @@
 #include "property.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cfloat>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <cwchar>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "bays.h"
@@ -115,6 +119,7 @@ void rekey(uint8_t* row, uint32_t stride, const lots::Lot& lot) {
 // Our own parking points: the lot's spaces in place of the copied garage's spots, and its other points (the sign, the
 // entrance) moved along. A point is 0x40 bytes: name, area, +0x10 x y z x, +0x20 heading in radians, +0x24 kind.
 // The game puts the stored cars there while the player is in the place's zone, so that becomes the lot's too.
+void pointsNow(int lot, const lots::Settings& s);  // below
 bool parkAt(uint8_t* row, const lots::Lot& lot) {
     const uint16_t c = at<uint16_t>(row + 0x60);
     uint8_t old[16 * 0x40];
@@ -136,7 +141,9 @@ bool parkAt(uint8_t* row, const lots::Lot& lot) {
         at<float>(p + 0x14) = y;
         at<float>(p + 0x18) = z;
     };
-    const bool noseIn = settings::now().noseIn != 0;
+    const lots::Settings s = settings::now();
+    const bool noseIn = s.noseIn != 0;
+    const int index = static_cast<int>(&lot - kAll);
     float was[3];
     memcpy(was, spot + 0x10, sizeof(was));
     int n = 0;
@@ -144,8 +151,10 @@ bool parkAt(uint8_t* row, const lots::Lot& lot) {
         uint8_t* p = points + 0x40 * n++;
         memcpy(p, spot, 0x40);
         at<uint32_t>(p) = rules::spotName(i);
-        put(p, bays[i].x, bays[i].y, bays[i].z);
-        at<float>(p + 0x20) = lots::heading(bays[i].heading, noseIn) * 0.01745329252f;
+        if (i == 0) pointsNow(index, s);
+        const Bay& b = bays[lots::bayOf(s, index, i)];  // The car slot stands in the space the player chose for it
+        put(p, b.x, b.y, b.z);
+        at<float>(p + 0x20) = lots::heading(b.heading, noseIn) * 0.01745329252f;
     }
     for (int i = 0; i < c; i++) {
         uint8_t* o = old + i * 0x40;
@@ -357,7 +366,8 @@ void* hkLoad(void* a, void* b, void* c, void* d) {
     }
     return o_load(a, b, c, d);
 }
-void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); g_loads++; return o_free(a, b, c, d); }
+void forgetGame();  // The game's own places the player was near belong to the save that goes
+void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); forgetGame(); g_loads++; return o_free(a, b, c, d); }
 void* hkExit(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_exit(a, b, c, d); }
 
 // The game lists a garage's free spots, and its taken ones, with room for 15 each, and writes past the end when there are
@@ -419,6 +429,196 @@ uint32_t relay(Relay* r, void* spot) {
 // Which of our lots the car goes to that is being put away: the first in the order with room (lot_rules.h).
 std::atomic<bool> g_owned[kLots];  // the script keeps these up to date
 std::atomic<uint64_t> g_stored[kLots];  // when a lot last got a car since the player came near it, 0: not
+// How the lots' points stand: g_placed counts the changes of a lot's points, g_shown is the count the cars standing there were put
+// out with, g_shownAt when.
+std::atomic<int> g_placed[kLots], g_shown[kLots];
+std::atomic<ULONGLONG> g_shownAt[kLots];
+std::atomic<uint64_t> g_placedStored[kLots];  // what placeSpaces put in g_stored, so that a move of the cars can take it back
+// The space of each car slot as the lot's points have it: where the game puts a slot's car out.
+SRWLOCK g_spaceLock = SRWLOCK_INIT;
+uint8_t g_pointSpace[kLots][lots::kArrangeMost];
+bool g_spacesKnown = false;
+void pointsNow(int lot, const lots::Settings& s) {
+    AcquireSRWLockExclusive(&g_spaceLock);
+    if (!g_spacesKnown) {
+        for (int g = 0; g < kLots; g++)
+            for (int k = 0; k < lots::kArrangeMost; k++) g_pointSpace[g][k] = static_cast<uint8_t>(k);
+        g_spacesKnown = true;
+    }
+    memcpy(g_pointSpace[lot], s.space[lot], sizeof(g_pointSpace[lot]));
+    ReleaseSRWLockExclusive(&g_spaceLock);
+}
+void cameOut(int lot) { g_shown[lot] = g_placed[lot].load(), g_shownAt[lot] = GetTickCount64(); }
+int slotIn(const uint8_t* space, int n, int bay) {
+    for (int k = 0; k < n; k++)
+        if (space[k] == bay) return k;
+    return bay;
+}
+
+// Every car has a home space in its lot, kept for good, also while the player drives it. The game still
+// puts a car away into the first free car slot of the lot, so each slot's point goes where the home of the car in it is, and the free
+// slots go to spaces no car has. A car is known by its id in the registered cars (+0x28 and +0x2C, the same in every session).
+// A home holds its space while its car is in this save's registered cars and not kept in another garage: a sold or wrecked car's
+// space, and those of other saves' cars, are free. Kept in ViceGarage-cars.txt beside the plugin, with the car's name.
+struct Home {
+    uint64_t car;
+    int8_t lot, space;
+    int64_t seen;  // when last in the lot (seconds since 1970): the oldest go first when the list is full
+    char name[48];
+};
+constexpr int kHomeRoom = 256;
+SRWLOCK g_homesLock = SRWLOCK_INIT;
+Home g_homes[kHomeRoom];
+int g_homeCount = 0;
+std::atomic<bool> g_homesDirty{false}, g_rearrange{false};
+// What the last look at the registered cars found: each car, its lot (-1: none of ours), its slot in it (-1: none) and whether it is
+// kept in a garage at all (a slot of any garage).
+struct Seen { uint64_t car; int lot, slot; bool kept; };
+constexpr int kSeenMost = 400;
+Seen g_seen[kSeenMost];
+int g_seenCount = 0;
+uint64_t g_slotCar[kLots][lots::kArrangeMost];  // the car in each slot of each lot, 0: none
+
+Home* homeOf(uint64_t car) {  // under the lock
+    for (int i = 0; i < g_homeCount; i++)
+        if (g_homes[i].car == car) return &g_homes[i];
+    return nullptr;
+}
+Home* newHome(uint64_t car) {  // under the lock; the one seen longest ago makes room
+    if (g_homeCount < kHomeRoom) return &(g_homes[g_homeCount++] = Home{car, -1, -1, 0, ""});
+    int old = 0;
+    for (int i = 1; i < g_homeCount; i++)
+        if (g_homes[i].seen < g_homes[old].seen) old = i;
+    return &(g_homes[old] = Home{car, -1, -1, 0, ""});
+}
+const Seen* seenCar(uint64_t car) {
+    for (int i = 0; i < g_seenCount; i++)
+        if (g_seen[i].car == car) return &g_seen[i];
+    return nullptr;
+}
+std::wstring homesFile() { return settings::folder() + L"\\ViceGarage-cars.txt"; }
+void loadHomes() {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, homesFile().c_str(), L"rb") || !f) return;
+    char line[200];
+    AcquireSRWLockExclusive(&g_homesLock);
+    while (fgets(line, sizeof(line), f) && g_homeCount < kHomeRoom) {
+        unsigned long long car = 0;
+        int home = 0, space = 0, at = 0;
+        long long seen = 0;
+        if (sscanf_s(line, "car %llx home %d space %d seen %lld name %n", &car, &home, &space, &seen, &at) != 4 || !car || home < 2 || home >= 2 + kLots ||
+            space < 1 || space > lots::arranged(home - 2) || homeOf(car))
+            continue;
+        Home& h = g_homes[g_homeCount++] = Home{car, static_cast<int8_t>(home - 2), static_cast<int8_t>(space - 1), seen, ""};
+        if (at > 0) {
+            snprintf(h.name, sizeof(h.name), "%s", line + at);
+            h.name[strcspn(h.name, "\r\n")] = 0;
+        }
+    }
+    const int n = g_homeCount;
+    ReleaseSRWLockExclusive(&g_homesLock);
+    fclose(f);
+    game::logf("%d cars with a home space known", n);
+}
+void saveHomes() {  // from the mod's own thread
+    if (!g_homesDirty.exchange(false) || settings::folder().empty()) return;
+    std::string text = "; ViceGarage: the home space of each car in your lots, by the car's id. Delete a line to free its space.\r\n";
+    AcquireSRWLockShared(&g_homesLock);
+    for (int i = 0; i < g_homeCount; i++) {
+        const Home& h = g_homes[i];
+        if (h.lot < 0) continue;
+        char line[160];
+        snprintf(line, sizeof(line), "car %016llX home %d space %d seen %lld name %s\r\n", static_cast<unsigned long long>(h.car), h.lot + 2, h.space + 1,
+                 static_cast<long long>(h.seen), h.name);
+        text += line;
+    }
+    ReleaseSRWLockShared(&g_homesLock);
+    const std::wstring file = homesFile(), fresh = file + L".new";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, fresh.c_str(), L"wb") || !f) return;
+    const bool whole = fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (fclose(f) == 0 && whole) MoveFileExW(fresh.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+// Which car holds each space of a lot now (0: none): the homes of cars that are in this save and not kept in another garage.
+void holders(int g, uint64_t (&held)[lots::kArrangeMost]) {  // under the lock
+    for (uint64_t& h : held) h = 0;
+    for (int i = 0; i < g_homeCount; i++) {
+        const Home& h = g_homes[i];
+        if (h.lot != g || h.space < 0) continue;
+        const Seen* s = seenCar(h.car);
+        if (!s || (s->kept && s->lot != g)) continue;
+        if (!held[h.space]) held[h.space] = h.car;
+    }
+}
+
+// From the last look at the registered cars: new cars get a home, cars kept elsewhere lose theirs, and each lot's slots go where
+// the homes are. Script thread.
+void arrangeLots(const bool (&owned)[kLots]) {
+    lots::Settings s = settings::now();
+    bool moved = false;
+    const int64_t now = _time64(nullptr);
+    AcquireSRWLockExclusive(&g_homesLock);
+    for (int i = 0; i < g_homeCount; i++) {  // kept in another garage now: its space is free for good
+        Home& h = g_homes[i];
+        const Seen* c = h.lot >= 0 ? seenCar(h.car) : nullptr;
+        if (c && c->kept && c->lot != h.lot) {
+            game::logf("homes: a car of the lot by home %d is kept in another garage now: space %d is free", kAll[h.lot].home, h.space + 1);
+            h.lot = h.space = -1, g_homesDirty = true;
+        }
+    }
+    for (int g = 0; g < kLots; g++) {
+        const int n = lots::arranged(g);
+        if (!owned[g] || !n) continue;
+        uint64_t held[lots::kArrangeMost];
+        holders(g, held);
+        // The cars in the lot without a home (or whose space another car holds): the space their slot stands in now, if free, else the
+        // first free one.
+        for (int slot = 0; slot < n; slot++) {
+            const uint64_t car = g_slotCar[g][slot];
+            if (!car) continue;
+            Home* h = homeOf(car);
+            if (h && h->lot == g && h->space >= 0 && held[h->space] == car) {
+                if (h->seen != now) h->seen = now;
+                continue;
+            }
+            int space = lots::bayOf(s, g, slot);
+            if (held[space]) {
+                space = -1;
+                for (int b = 0; b < n && space < 0; b++)
+                    if (!held[b]) space = b;
+            }
+            if (space < 0) continue;  // every space has a car: it stays where it is
+            if (!h) h = newHome(car);
+            h->lot = static_cast<int8_t>(g), h->space = static_cast<int8_t>(space), h->seen = now;
+            held[space] = car, g_homesDirty = true;
+            game::logf("homes: a car in the lot by home %d has space %d as its home", kAll[g].home, space + 1);
+        }
+        // The slots: a car's slot to its home, the free slots to the free spaces first, then to those of the cars that are out.
+        uint8_t want[lots::kArrangeMost];
+        bool used[lots::kArrangeMost] = {};
+        bool done[lots::kArrangeMost] = {};
+        for (int slot = 0; slot < n; slot++)
+            if (const uint64_t car = g_slotCar[g][slot]) {
+                const Home* h = homeOf(car);
+                if (h && h->lot == g && h->space >= 0 && held[h->space] == car && !used[h->space])
+                    want[slot] = static_cast<uint8_t>(h->space), used[h->space] = done[slot] = true;
+            }
+        for (int pass = 0; pass < 2; pass++)
+            for (int slot = 0; slot < n; slot++) {
+                if (done[slot] || (pass == 0 && g_slotCar[g][slot])) continue;  // the slots with a car of no home last
+                for (int round = 0; round < 2 && !done[slot]; round++)
+                    for (int b = 0; b < n && !done[slot]; b++)
+                        if (!used[b] && (round == 1 || !held[b])) want[slot] = static_cast<uint8_t>(b), used[b] = done[slot] = true;
+            }
+        if (memcmp(want, s.space[g], size_t(n))) {
+            memcpy(s.space[g], want, size_t(n)), moved = true;
+            game::logf("homes: the slots of the lot by home %d go to their cars' homes", kAll[g].home);
+        }
+    }
+    ReleaseSRWLockExclusive(&g_homesLock);
+    if (moved) settings::set(s);
+}
 thread_local int t_from = -1;       // the lot the ordered car comes from, during the search for a spot
 thread_local int t_to = -1;         // and where that search sends the other one
 #ifdef VG_TEST_FULL  // for testing only: a bit per lot that counts as full, also when the ordered car leaves a space there
@@ -560,12 +760,48 @@ void forgetTower() {
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
 std::atomic<uint32_t> g_who{0};      // the character played, as the game last said for any place. 0: it has not said yet
 std::atomic<uint32_t> g_visitor{0};  // the character near the tower, 0 for nobody. Not by its area: some bays lie outside it
+// Which of the game's own places the player is near, as the game last said, to hand an arrival over.
+constexpr int kGamePlaces = 8;
+struct GameNear { uint32_t place = 0; Arrival in[4] = {{kNear}, {kOnProperty}, {kAtSpots}, {kInGarage}}; };
+GameNear g_gameNear[kGamePlaces];
+SRWLOCK g_gameLock = SRWLOCK_INIT;
+void noteGame(uint32_t place, uint32_t kind, uint32_t who, uint32_t area, bool in) {
+    if (place == kTowerPlace || lots::byPlace(place) >= 0) return;
+    AcquireSRWLockExclusive(&g_gameLock);
+    GameNear *slot = nullptr, *spare = nullptr;
+    for (GameNear& g : g_gameNear) {
+        bool any = false;
+        for (const Arrival& a : g.in) any |= a.in;
+        if (g.place == place) slot = &g;
+        else if (!spare && !any) spare = &g;
+    }
+    if (!slot && in && spare) *spare = GameNear{}, spare->place = place, slot = spare;
+    if (slot)
+        for (Arrival& a : slot->in)
+            if (a.kind == kind) a = {kind, who, area, in};
+    ReleaseSRWLockExclusive(&g_gameLock);
+}
+int gameNear(GameNear (&out)[kGamePlaces]) {  // those the player is near
+    int n = 0;
+    AcquireSRWLockShared(&g_gameLock);
+    for (const GameNear& g : g_gameNear)
+        if (g.place && g.in[0].in) out[n++] = g;
+    ReleaseSRWLockShared(&g_gameLock);
+    return n;
+}
+void forgetGame() {
+    AcquireSRWLockExclusive(&g_gameLock);
+    for (GameNear& g : g_gameNear) g = GameNear{};
+    ReleaseSRWLockExclusive(&g_gameLock);
+}
 void hkEnter(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    noteGame(place, kind, who, area, true);
     tell(o_enter, place, kind, who, area);
     if (kind == kNear) g_who = who;
     if (place == kTowerPlace) g_visitor = who;
 }
 void hkLeave(uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
+    noteGame(place, kind, who, area, false);
     tell(o_leave, place, kind, who, area);
     if (place == kTowerPlace && kind == kNear) g_visitor = 0;
 }
@@ -819,9 +1055,10 @@ bool jumpAt(uint32_t at) {
 
 // Runs from the mod's start: the rows must be there before a save that holds our garage is read. Puts them back if the
 // game reads its tables again. The thread holds the module until VISE stops the mod.
-// The spaces of all lots the other way round, when the player chose so. The game looks there each time it puts a car out; the cars that
-// stand in a lot already are put out anew once the player is away from its spaces.
-void turnSpaces(bool noseIn) {
+// Each car slot's point in the space of the car in it (its home, or a space no car has), the way round the player chose. The game
+// looks there each time it puts a car out; the cars that stand in a lot already are put out anew once the player is away from its
+// spaces, or moved there at once (Guard). Only the lots whose points changed.
+void placeSpaces(const lots::Settings& s) {
     const Table& t = kTables[kPlaces];
     uint16_t n = 0;
     if (!copy(&n, holder(t) + t.count, 2)) return;
@@ -830,14 +1067,31 @@ void turnSpaces(bool noseIn) {
             uint8_t* row = g_rows[kPlaces] + size_t(i) * t.stride;
             if (at<uint32_t>(row) != kAll[g].place) continue;
             uint8_t* points = at<uint8_t*>(row + 0x58);
-            for (int k = 0; k < kAll[g].count; k++)
-                if (at<uint32_t>(points + k * 0x40) == rules::spotName(k)) at<float>(points + k * 0x40 + 0x20) = lots::heading(kAll[g].bays[k].heading, noseIn) * 0.01745329252f;
-            g_stored[g] = GetTickCount64();
+            bool changed = false;
+            for (int k = 0; k < kAll[g].count; k++) {
+                uint8_t* p = points + k * 0x40;
+                if (at<uint32_t>(p) != rules::spotName(k)) continue;
+                const Bay& b = kAll[g].bays[lots::bayOf(s, g, k)];
+                const float heading = lots::heading(b.heading, s.noseIn != 0) * 0.01745329252f;
+                if (at<float>(p + 0x10) == b.x && at<float>(p + 0x14) == b.y && at<float>(p + 0x18) == b.z && at<float>(p + 0x20) == heading) continue;
+                at<float>(p + 0x10) = at<float>(p + 0x1C) = b.x;
+                at<float>(p + 0x14) = b.y;
+                at<float>(p + 0x18) = b.z;
+                at<float>(p + 0x20) = heading;
+                changed = true;
+            }
+            pointsNow(g, s);
+            if (!changed) continue;
+            g_placed[g]++;
+            const uint64_t stamp = GetTickCount64();
+            g_placedStored[g] = stamp, g_stored[g] = stamp;
+            game::logf("the spaces of the lot by home %d are set anew", kAll[g].home);
         }
 }
 
 DWORD WINAPI keepRows(void* module) {
     settings::load(module);
+    loadHomes();
     while (!ended() && !(g_base = host::gameBase())) Sleep(10);
     if (g_base && host::gameBuild() == kBuild) {
         moreCars();  // first: the game does not wait
@@ -852,7 +1106,7 @@ DWORD WINAPI keepRows(void* module) {
 #endif
         ULONGLONG waiting = GetTickCount64(), told = 0;  // since when, and when the log last said why
         bool noSave = false;  // the log said that the game has no tables yet, as at the title screen
-        int turned = settings::now().noseIn != 0;
+        lots::Settings placed = settings::now();  // what the points stand by
         while (g_hooked && !ended() && jumpAt(kFreePlaces.at) && jumpAt(kExitPlaces)) {
             bool all = true;
             {
@@ -864,7 +1118,8 @@ DWORD WINAPI keepRows(void* module) {
                 const lots::Settings s = settings::now();
                 for (int g = 0; g < kLots; g++) listing::setPrice(g, s.dollars[g]);
             }
-            if (const int in = settings::now().noseIn != 0; in != turned && ours(kPlaces)) turnSpaces(in != 0), turned = in;
+            if (const lots::Settings s = settings::now(); ours(kPlaces) && (s.noseIn != placed.noseIn || memcmp(s.space, placed.space, sizeof(s.space))))
+                placeSpaces(s), placed = s;
             g_ready = all;
             const ULONGLONG now = GetTickCount64();
             bool none = !all;  // not one of the missing tables is there
@@ -883,9 +1138,11 @@ DWORD WINAPI keepRows(void* module) {
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
             settings::save();
+            saveHomes();
             Sleep(5);
         }
         settings::save();
+        saveHomes();
         g_ready = false;
         giveRowsBack();
         takePlacesOut();  // VISE takes our hooks out itself, and keeps the module loaded
@@ -896,6 +1153,54 @@ DWORD WINAPI keepRows(void* module) {
 // ---- handing it out ----
 uint64_t call(uint64_t id, std::initializer_list<uint64_t> args, uint64_t* second = nullptr) { return host::native(id, args, second); }
 uint64_t s32(int32_t v) { return static_cast<uint64_t>(static_cast<int64_t>(v)); }
+// How many cars stand in each lot, from the game's pool of registered cars (made at 0x5D19040 with 0x16CBE00: +0 the records, 0x88
+// bytes each, +0xC how many, +0x28 a mark for each record: in use when it has all the bits of +0x30; a free one keeps what its car had).
+// A record of a car kept in a lot has the lot's item at +0x70 (and at +0x54 the car slot it is in); the
+// car's id is at +0x24 (0x80000000, then the id's low and high half).
+void countCars(int (&n)[kLots]) {
+    for (int& k : n) k = 0;
+    static Seen seen[kSeenMost];
+    int seenN = 0;
+    uint64_t slotCar[kLots][lots::kArrangeMost] = {};
+    uint8_t* room = nullptr;
+    if (!copy(&room, g_base + kCarRoom, 8) || !room) return;
+    uint8_t* records = nullptr;
+    uint8_t* marks = nullptr;
+    uint32_t size = 0, count = 0, inUse = 0;
+    if (!copy(&records, room, 8) || !copy(&size, room + 8, 4) || !copy(&count, room + 0xC, 4) || !copy(&marks, room + 0x28, 8) ||
+        !copy(&inUse, room + 0x30, 4) || !records || !marks || !inUse || size != 0x88 || count > 1000)
+        return;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t mark = 0;
+        if (!copy(&mark, marks + size_t(i) * 4, 4)) break;
+        if ((mark & inUse) != inUse) continue;  // a free record: of a car that was taken out, sold or put elsewhere
+        uint32_t r[0x88 / 4];
+        if (!copy(r, records + size_t(i) * 0x88, sizeof(r))) break;
+        const uint64_t car = r[0x24 / 4] == 0x80000000u ? (uint64_t(r[0x2C / 4]) << 32 | r[0x28 / 4]) : 0;  // the car's id
+        int carLot = -1, carSlot = -1;
+        for (int g = 0; g < kLots; g++)
+            if (r[0x70 / 4] == kAll[g].item) carLot = g;
+        if (carLot >= 0)
+            for (int k = 0; k < lots::kArrangeMost && carSlot < 0; k++)
+                if (r[0x54 / 4] == rules::spotName(k)) carSlot = k;
+        if (car && seenN < kSeenMost) {
+            bool dup = false;
+            for (int k = 0; k < seenN && !dup; k++) dup = seen[k].car == car;
+            if (!dup) seen[seenN++] = {car, carLot, carSlot, r[0x54 / 4] != 0};
+        }
+        if (car && carLot >= 0 && carSlot >= 0 && carSlot < lots::arranged(carLot)) slotCar[carLot][carSlot] = car;
+        if (carLot >= 0) n[carLot]++;
+    }
+    AcquireSRWLockExclusive(&g_homesLock);
+    memcpy(g_seen, seen, size_t(seenN) * sizeof(Seen)), g_seenCount = seenN;
+    for (int g = 0; g < kLots; g++)
+        for (int k = 0; k < lots::kArrangeMost; k++) {
+            if (g_slotCar[g][k] != slotCar[g][k] && slotCar[g][k])
+                game::logf("homes: lot by home %d, car slot %d: car %016llX", kAll[g].home, k, static_cast<unsigned long long>(slotCar[g][k]));
+            g_slotCar[g][k] = slotCar[g][k];
+        }
+    ReleaseSRWLockExclusive(&g_homesLock);
+}
 bool ownsLot(int g) {
     for (int32_t who : {kOwnerA, kOwnerB})
         if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kAll[g].item, 1})) > 0) return true;
@@ -1027,7 +1332,7 @@ public:
         if (!g_who) g_who = at_.who;
         if (at_.lot >= 0) game::logf("the player was at the lot by home %d already", kAll[at_.lot].home);
     }
-    void saveLoaded() { at_ = {}, remember(), forgetTower(); }
+    void saveLoaded() { at_ = {}, remember(), forgetTower(), ours_ = false, reclaim_ = false, gameWas_ = 0; }
     void look(ULONGLONG now) {
         tellGame(now);
         remember();
@@ -1053,23 +1358,56 @@ private:
         // Who is played comes from the game, which says so at any place of its own. After a change of character the first one leaves.
         const lots::Visit::Say change = at_.look(here, g_who);
         if (change.left >= 0) {
-            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by);
+            if (at_.spots) say(o_leave, kAtSpots, change.left, change.by), sayInGarage(false, change.left, change.by);
             leave(change.left, change.by);
             at_.spots = false;
             game::logf("the player left the lot by home %d", kAll[change.left].home);
         }
+        if (change.left >= 0 || change.came >= 0) step_ = 0;
         if (change.came >= 0) {
             g_stored[change.came] = 0;
+            cameOut(change.came);
             say(o_enter, kNear, change.came, at_.who);
             say(o_enter, kOnProperty, change.came, at_.who);
-            game::logf("the player is at the lot by home %d", kAll[change.came].home);
+            game::logf("the player is at the lot by home %d, %.0f m from its nearest space", kAll[change.came].home, toNearestSpace(change.came, p[0], p[1]));
+            GameNear close[kGamePlaces];
+            // A garage of the game's the player is near already keeps the arrival, and ours is left empty. So is ours when the player
+            // stands in its spaces (a save loaded there): the game puts no car where the player is. Both are put right once away from them.
+            gameWas_ = gameNear(close);
+            ours_ = gameWas_ == 0 && !lots::atSpaces(change.came, p[0], p[1], true);
         }
         if (at_.lot < 0) return;
-        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) at_.spots = spots, say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+        if (const bool spots = lots::atSpaces(at_.lot, p[0], p[1], at_.spots); spots != at_.spots) {
+            at_.spots = spots;
+            if (step_ != 1 && step_ != 3) {  // else the game hears it when ours comes
+                say(spots ? o_enter : o_leave, kAtSpots, at_.lot, at_.who);
+                // Among the spaces counts as in the garage, as walking into one of the game's: the game then
+                // marks the parked cars on the minimap (a car with a P) and lets them go.
+                sayInGarage(spots, at_.lot, at_.who);
+            }
+        }
+        steps(now);
+        // A garage of the game's the player comes near after ours was told takes the arrival from ours. It is taken back as when the
+        // game's came first, also among the spaces.
+        if (GameNear close[kGamePlaces]; step_ == 0) {
+            const int near_ = gameNear(close);
+            if (ours_ && near_ > gameWas_) {
+                ours_ = false, reclaim_ = true;
+                game::logf("a garage of the game's took the arrival after the lot by home %d had it: taken back", kAll[at_.lot].home);
+            }
+            gameWas_ = near_;
+        }
+        if (const float d = toNearestSpace(at_.lot, p[0], p[1]); step_) {
+        } else if (!ours_ && (reclaim_ || !at_.spots) && d < kTakeOverM) {
+            ours_ = hand(true, now);
+            if (ours_) reclaim_ = false;
+        }
+        else if (ours_ && d > kGiveBackM && hand(false, now)) ours_ = false;
         // The game puts the stored cars out on arrival only. One stored since then needs another arrival, which the next look is.
         if (lots::putOutAnew(g_stored[at_.lot], now, at_.spots)) {
             leave(at_.lot, at_.who);
             game::logf("the cars at the lot by home %d changed: put out anew", kAll[at_.lot].home);
+            cameOut(at_.lot);
             at_ = {};
         }
     }
@@ -1079,12 +1417,66 @@ private:
         std::string t = v.text();
         if (t != told_) SetEnvironmentVariableA(kTold, t.c_str()), told_ = std::move(t);
     }
+    int gameWas_ = 0;        // how many garages of the game's the player was near when last looked
+    bool reclaim_ = false;   // one of those took the arrival from ours: take it back, also among the spaces
     static constexpr const char* kTold = "ViceGarage-at";
     std::string told_;
     static void say(Moved f, uint32_t kind, int lot, uint32_t who) { f(kAll[lot].place, kind, who, kAll[lot].area); }
+    static void sayInGarage(bool in, int lot, uint32_t who) { (in ? o_enter : o_leave)(kAll[lot].place, kInGarage, who, kGarageArea); }
     static void leave(int lot, uint32_t who) { say(o_leave, kOnProperty, lot, who), say(o_leave, kNear, lot, who); }
+    static float toNearestSpace(int lot, float x, float y) {
+        float least = 1e9f;
+        for (int i = 0; i < kAll[lot].count; i++) least = (std::min)(least, std::hypot(kAll[lot].bays[i].x - x, kAll[lot].bays[i].y - y));
+        return least;
+    }
+    // The game sets up one garage at a time (as at the tower, issue #4). A garage of its own close to one of our lots (home 2's own
+    // garage, 118 m from the Taco Bomb lot) that the player came near first, as when a save loads at home, keeps the arrival, and ours
+    // stays empty; so does one the player comes near after ours. So near our spaces ours takes it over, and gives it back further away.
+    static constexpr float kTakeOverM = 110, kGiveBackM = 125;  // home 2's house is 118 to 127 m from the Taco Bomb lot's spaces
+    // In steps, as when it worked by driving away: the game first hears that the player left both, then, once it has let go of its own,
+    // that they came to the one that should have it, and only after that the other again (the game keeps the one it set up first).
+    static constexpr ULONGLONG kLetGoMs = 2000, kSettleMs = 4000;
+    bool hand(bool toOurs, ULONGLONG now) {  // whether it was begun
+        snapN_ = gameNear(snap_);
+        if (!snapN_ && !toOurs) return false;
+        const int lot = at_.lot;
+        const uint32_t who = at_.who;
+        for (int g = 0; g < snapN_; g++)
+            for (int i = 3; i >= 0; i--)
+                if (snap_[g].in[i].in) o_leave(snap_[g].place, snap_[g].in[i].kind, snap_[g].in[i].who, snap_[g].in[i].area);
+        if (at_.spots) say(o_leave, kAtSpots, lot, who), sayInGarage(false, lot, who);
+        leave(lot, who);
+        step_ = toOurs ? 1 : 3, stepAt_ = now + kLetGoMs, stepLot_ = lot;
+        if (!snapN_) game::logf("the lot by home %d was left empty: its cars are put out in %llu s", kAll[lot].home, kLetGoMs / 1000);
+        else game::logf(toOurs ? "the lot by home %d takes the arrival over from the game's garage %08X: its cars are put out in %llu s" : "the lot by home %d gives the arrival back to the game's garage %08X", kAll[lot].home, snap_[0].place, kLetGoMs / 1000);
+        return true;
+    }
+    void sayOurs() {
+        say(o_enter, kNear, at_.lot, at_.who), say(o_enter, kOnProperty, at_.lot, at_.who);
+        if (at_.spots) say(o_enter, kAtSpots, at_.lot, at_.who), sayInGarage(true, at_.lot, at_.who);
+    }
+    void sayTheirs() const {
+        for (int g = 0; g < snapN_; g++)
+            for (const Arrival& a : snap_[g].in)
+                if (a.in) o_enter(snap_[g].place, a.kind, a.who, a.area);
+    }
+    void steps(ULONGLONG now) {  // 1: ours comes, 2: then theirs again. 3: theirs comes, 4: then ours again
+        if (!step_ || now < stepAt_) return;
+        if (at_.lot != stepLot_) { step_ = 0; return; }  // the player left that lot meanwhile
+        switch (step_) {
+            case 1: sayOurs(), game::logf("the game was told the player came to the lot by home %d", kAll[at_.lot].home); break;
+            case 2: sayTheirs(); break;
+            case 3: sayTheirs(); break;
+            case 4: sayOurs(); break;
+        }
+        step_ = step_ == 1 || step_ == 3 ? step_ + 1 : 0, stepAt_ = now + kSettleMs;
+    }
+    GameNear snap_[kGamePlaces];
+    int snapN_ = 0, step_ = 0, stepLot_ = -1;
+    ULONGLONG stepAt_ = 0;
     lots::Visit at_;
     ULONGLONG next_ = 0;
+    bool ours_ = false;  // whether the game set up our lot, and not a garage of its own the player is near too
 };
 
 // The game's property list: which of our lots it knows, and which homes the player has. The story takes a home away again.
@@ -1125,6 +1517,512 @@ void stop() {
 }
 
 bool owned(int lot) { return ownsLot(lot); }
+int lotCars(int lot, LotCar* out, int room) {
+    int n = 0;
+    if (lot < 0 || lot >= kLots) return 0;
+    AcquireSRWLockShared(&g_homesLock);
+    for (int i = 0; i < g_homeCount && n < room; i++) {  // in the order the cars got their homes: a row stays with its car
+        const Home& h = g_homes[i];
+        if (h.lot != lot || h.space < 0) continue;
+        const Seen* s = seenCar(h.car);
+        if (!s || (s->kept && s->lot != lot)) continue;
+        LotCar& c = out[n++];
+        c.car = h.car, c.space = h.space, c.parked = s->lot == lot && s->slot >= 0;
+        snprintf(c.name, sizeof(c.name), "%s", h.name);
+    }
+    ReleaseSRWLockShared(&g_homesLock);
+    return n;
+}
+void moveCar(int lot, uint64_t car, int step) {
+    const int n = lots::arranged(lot);
+    if (!n) return;
+    AcquireSRWLockExclusive(&g_homesLock);
+    Home* h = homeOf(car);
+    if (h && h->lot == lot && h->space >= 0) {
+        uint64_t held[lots::kArrangeMost];
+        holders(lot, held);
+        const int to = (h->space + step + n) % n;
+        if (held[to])
+            if (Home* other = homeOf(held[to])) other->space = h->space;
+        h->space = static_cast<int8_t>(to);
+        g_homesDirty = true, g_rearrange = true;
+    }
+    ReleaseSRWLockExclusive(&g_homesLock);
+}
+
+// The cars that stand in an owned lot can't be damaged or pushed: all but the player's active car, the one they drove last. Doors,
+// the trunk and the radio still work. A car the player takes the wheel of is free; the one before is held again. The game finds a car
+// on each space; one with someone at its wheel that is not the player is left alone. Each car is known (its id in the registered cars)
+// from when the lot puts it out, or by its name when the player drove it in, and goes to its home space when the app says so.
+class Guard {
+public:
+    void saveLoaded() { kept_ = 0, tags_ = driven_ = pins_ = 0, lot_ = -1, lastDriven_ = {}, driving_ = {}; }
+    // Every frame: the cars the player drove before, held again (the game sets up its car in use anew, it seems).
+    void everyFrame(ULONGLONG now) {
+        if (lot_ < 0) return;
+        for (int k = 0; k < driven_; k++) {
+            const Car& c = drivenList_[k].car;
+            if (c == lastDriven_ || c == driving_) continue;
+            uint64_t dh = 0;
+            if (call(0x8F49AC9944BF22DDull, {c.a, c.b, s32(-1)}, &dh) || dh) continue;  // GET_PED_IN_VEHICLE_SEAT: someone at the wheel
+            float q[3];
+            if (!where(c, q)) continue;
+            hold(c);
+        }
+    }
+    void look(ULONGLONG now, const bool (&owned)[kLots]) {
+        if (now < next_) return;
+        next_ = now + 400;
+        uint64_t half = 0, z = 0;
+        const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);              // PLAYER_PED_ID
+        const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
+        float p[2];
+        memcpy(p, &xy, sizeof(p));
+        if (p[0] == 0 && p[1] == 0) return;
+        int lot = -1;
+        for (int g = 0; g < kLots && lot < 0; g++) {
+            if (!owned[g] || g == kTower) continue;
+            for (int i = 0; i < kAll[g].count && lot < 0; i++) {
+                const float dx = kAll[g].bays[i].x - p[0], dy = kAll[g].bays[i].y - p[1];
+                if (dx * dx + dy * dy < kNearM * kNearM) lot = g;
+            }
+        }
+        if (lot != lot_) {
+            lot_ = lot, kept_ = 0, tags_ = pins_ = 0;  // the cars the player drove are kept: they may come back with them
+            saidUnknown_ = false;
+            if (lot >= 0) game::logf("guard: at the lot by home %d", kAll[lot].home);
+            else game::logf("guard: away from the lots");
+        }
+        if (lot < 0) return;
+        // The car the player drives is never held, nor the one they drove last (it stands where they left it, it is no stored car).
+        {
+            Car mine{}, driving{};
+            mine.a = call(0xE5D157829F6B52FEull, {player, half, 0}, &mine.b);  // GET_VEHICLE_PED_IS_USING
+            if (mine.a || mine.b) {
+                uint64_t dh = 0;
+                const uint64_t driver = call(0x8F49AC9944BF22DDull, {mine.a, mine.b, s32(-1)}, &dh);  // GET_PED_IN_VEHICLE_SEAT: the wheel
+                if (driver == player && dh == half) {
+                    driving = mine;
+                    if (!(mine == lastDriven_)) lastDriven_ = mine, letGo(mine);  // the active car now
+                }
+            }
+            // Out of a car the player drove: where they left it in the lot is its home now (a car whose home that was gets this one's
+            // old home). Left off the spaces, it stays where it is until the app gives it another home.
+            if ((driving_.a || driving_.b) && !(driving == driving_)) leftByHand(lot, driving_);
+            driving_ = driving;
+        }
+        if (const int shown = g_shown[lot]; shown != shown_) shown_ = shown, tags_ = 0;  // put out anew: other cars, known anew
+        forgetGone();
+        for (int k = 0; k < driven_; k++) {  // a car the player drove that is not known yet: by its name, now that more cars are known
+            float q[3];
+            if (!drivenList_[k].id && where(drivenList_[k].car, q)) drivenList_[k].id = byName(drivenList_[k].car, true);
+        }
+        Car seen[kMost], onBay[kMost] = {};
+        int n = 0;
+        for (int i = 0; i < kAll[lot].count && i < kMost; i++) {
+            const Bay& b = kAll[lot].bays[i];
+            Car car{};
+            car.a = call(0xC9BAE7E4AD0BA2FCull, {two(b.x, b.y), two(b.z, 0), f32(kOnSpaceM), 0, kFlags}, &car.b);  // GET_CLOSEST_VEHICLE
+            if (!car.a && !car.b) continue;
+            bool dup = false;
+            for (int k = 0; k < n; k++) dup |= seen[k] == car;
+            if (dup) continue;
+            seen[n++] = car;
+            if (car == lastDriven_) continue;  // the player's active car: the only one free
+            uint64_t dh = 0;
+            const uint64_t driver = call(0x8F49AC9944BF22DDull, {car.a, car.b, s32(-1)}, &dh);  // GET_PED_IN_VEHICLE_SEAT: the wheel
+            if (driver || dh) {
+                if (driver == player && dh == half) letGo(car);
+                continue;
+            }
+            hold(car);
+            // The space it stands in: the nearest, within 2 m (the search above also finds a neighbour's car).
+            const int bay = bayOf(lot, car);
+            if (bay < 0 || bay >= kMost || onBay[bay].a || onBay[bay].b) continue;
+            onBay[bay] = car;
+            // Which car it is: told once, by the car slot whose point is this space, while the cars stand where the game put them out
+            // and the points have not changed since. From then on the car is known by its handle, wherever it is moved.
+            bool driven = false;  // a car the player drove stands where they left it: not known by its space
+            for (int k = 0; k < driven_ && !driven; k++) driven = drivenList_[k].car == car;
+            if (!driven && !tagOf(car) && g_shown[lot] == g_placed[lot] && now - g_shownAt[lot] > 3000) tag(lot, bay, car);
+        }
+        for (int k = 0; k < driven_; k++) {  // a car driven before, left in the lot off its spaces: held as well
+            const Car& c = drivenList_[k].car;
+            float q[3];
+            uint64_t dh = 0;
+            if (c == lastDriven_ || !where(c, q) || call(0x8F49AC9944BF22DDull, {c.a, c.b, s32(-1)}, &dh) || dh) continue;
+            hold(c);
+        }
+        if (n != kept_) {
+            kept_ = n;
+            game::logf("guard: %d parked cars held at the lot by home %d", n, kAll[lot].home);
+        }
+        moveCars(lot, onBay);
+    }
+private:
+    struct Car {
+        uint64_t a, b;
+        bool operator==(const Car& o) const { return a == o.a && b == o.b; }
+    };
+    static constexpr int kMost = 32;
+    static constexpr float kNearM = 150, kOnSpaceM = 3, kOverlapSideM = 2.2f, kOverlapAlongM = 5;
+    static constexpr float kInSpaceSideM = 1.5f, kInSpaceAlongM = 3.2f;     // a car's middle in a space
+    static constexpr float kRepairAwayM = 4, kInLotM = 12;                  // the player away from a car for a repair; a car in the lot
+    static constexpr float kPlayerInSpaceSideM = 1.4f, kPlayerInSpaceAlongM = 2.8f;  // the player standing where a car would go
+    static constexpr uint64_t kFlags = 2;  // the flags that see the parked cars (tried, 2026-12-22): 0 sees none of them
+    static uint64_t two(float x, float y) {
+        uint32_t u, v;
+        memcpy(&u, &x, 4), memcpy(&v, &y, 4);
+        return u | uint64_t(v) << 32;
+    }
+    static uint64_t f32(float x) {
+        uint32_t u;
+        memcpy(&u, &x, 4);
+        return u;
+    }
+    // The cars go to their home spaces at once when the player arranges them while at the lot (the game would put them out
+    // there only after the player has been away from the spaces). Each known car to its own home; one whose home has another car in it
+    // (the one in use, say) waits, and goes as soon as the space is free.
+    struct Tag { Car car; uint64_t id; uint64_t model = 0; };  // model: of a car the player drove, to know its handle is still that car
+    static bool where(const Car& c, float (&p)[3]) {
+        uint64_t z = 0;
+        const uint64_t xy = call(0x6C660BB25792A0F9ull, {c.a, c.b, 0}, &z);  // GET_ENTITY_COORDS
+        memcpy(p, &xy, 8), memcpy(p + 2, &z, 4);
+        return p[0] != 0 || p[1] != 0;
+    }
+    // Where a point is in a space: sideways and along it, in metres from its middle.
+    static void inSpace(const Bay& b, const float* q, float& side, float& along) {
+        const float h = b.heading * 0.01745329252f, dx = q[0] - b.x, dy = q[1] - b.y;
+        side = dx * std::cos(h) + dy * std::sin(h), along = -dx * std::sin(h) + dy * std::cos(h);
+    }
+    static int bayOf(int lot, const Car& c) {  // the space a car stands in (its middle within the space's outline), -1: none
+        float p[3];
+        if (!where(c, p)) return -1;
+        int best = -1;
+        float least = 1e9f;
+        for (int i = 0; i < kAll[lot].count; i++) {
+            float side, along;
+            inSpace(kAll[lot].bays[i], p, side, along);
+            if (std::fabs(side) > kInSpaceSideM || std::fabs(along) > kInSpaceAlongM) continue;
+            if (const float d = side * side + along * along; d < least) least = d, best = i;
+        }
+        return best;
+    }
+    const Tag* tagOf(const Car& c) const {
+        for (int k = 0; k < tags_; k++)
+            if (tagList_[k].car == c) return &tagList_[k];
+        for (int k = 0; k < driven_; k++)
+            if (drivenList_[k].car == c && drivenList_[k].id) return &drivenList_[k];
+        return nullptr;
+    }
+    void tag(int lot, int space, const Car& car) {
+        AcquireSRWLockShared(&g_spaceLock);
+        const int slot = g_spacesKnown ? slotIn(g_pointSpace[lot], lots::arranged(lot), space) : space;
+        ReleaseSRWLockShared(&g_spaceLock);
+        if (slot < 0 || slot >= lots::kArrangeMost || tags_ >= kMost) return;
+        AcquireSRWLockShared(&g_homesLock);
+        const uint64_t id = g_slotCar[lot][slot];
+        ReleaseSRWLockShared(&g_homesLock);
+        if (!id) return;
+        tagList_[tags_++] = {car, id};
+        sayName(lot, space, car, id);
+    }
+    // The plan: all known cars of the lot, the player's active car among them once nobody is in it, each to its home. A car goes into
+    // an empty space nothing stands in, into the space of a car that leaves it now (a chain), or round a ring of cars that change
+    // places. The player standing in a space, or a car someone is in, or one that is none of ours, keeps a car out of that space.
+    struct Move { Car car; int at, to; bool held, goes; float p[3]; };
+    struct Pin { Car car; int home; };
+    // A car turned to a heading (degrees, as the spaces have it) and set on its wheels. A held one is let go for that, and held again.
+    // SET_ENTITY_HEADING takes radians here, from -pi to pi, and does nothing with a number outside them (found 2026-12-22).
+    static void face(const Car& car, float heading, bool onWheels) {
+        float r = heading * 0.01745329252f;
+        while (r > 3.14159265f) r -= 6.28318531f;
+        while (r < -3.14159265f) r += 6.28318531f;
+        if (!onWheels) call(0x294E68AB82610485ull, {car.a, car.b, 0});  // FREEZE_ENTITY_POSITION: off
+        call(0xBA3B9AE430D463F9ull, {car.a, car.b, f32(r)});           // SET_ENTITY_HEADING
+        call(0xFE1F80AD8D9CCCDAull, {car.a, car.b, 0, 0, 0});          // SET_VEHICLE_ON_GROUND_PROPERLY
+        if (!onWheels) call(0x294E68AB82610485ull, {car.a, car.b, 1});  // FREEZE_ENTITY_POSITION: on again
+    }
+    void leftByHand(int lot, const Car& c) {
+        const Tag* t = tagOf(c);
+        if (!t) return;
+        const uint64_t id = t->id;
+        const int bay = bayOf(lot, c);
+        AcquireSRWLockExclusive(&g_homesLock);
+        Home* h = homeOf(id);
+        int home = h && h->lot == lot ? h->space : -1;
+        if (h && h->lot == lot && bay >= 0 && bay != h->space) {
+            uint64_t held[lots::kArrangeMost];
+            holders(lot, held);
+            if (held[bay] && held[bay] != id)
+                if (Home* o = homeOf(held[bay])) o->space = h->space;
+            h->space = static_cast<int8_t>(bay), home = bay;
+            g_homesDirty = true, g_rearrange = true;
+        }
+        ReleaseSRWLockExclusive(&g_homesLock);
+        for (int k = 0; k < pins_; k++)
+            if (pinList_[k].car == c) pinList_[k] = pinList_[--pins_], k--;
+        if (bay < 0 && home >= 0 && pins_ < kMost) pinList_[pins_++] = {c, home};
+        if (bay >= 0) game::logf("guard: the player parked a car in space %d of the lot by home %d: its home now", bay + 1, kAll[lot].home);
+        else game::logf("guard: the player left a car off the spaces of the lot by home %d: it stays there", kAll[lot].home);
+    }
+    bool pinned(const Car& c, int home) {  // left off the spaces by hand, and its home not changed since
+        for (int k = 0; k < pins_; k++)
+            if (pinList_[k].car == c) {
+                if (pinList_[k].home == home) return true;
+                pinList_[k] = pinList_[--pins_];
+                return false;
+            }
+        return false;
+    }
+    void moveCars(int lot, const Car (&onBay)[kMost]) {
+        const int n = lots::arranged(lot);
+        if (!n) return;
+        Move m[kMost * 2];
+        int count = 0;
+        uint64_t half = 0;
+        Car me{};
+        me.a = call(0x6471F11FF69D8A77ull, {}, &half), me.b = half;  // PLAYER_PED_ID
+        float mine[3] = {};
+        where(me, mine);
+        const Car using_ = driving_;  // the car the player is at the wheel of, if any
+        auto add = [&](const Tag& t) {
+            if (count >= kMost * 2 || t.car == using_) return;
+            for (int k = 0; k < count; k++)
+                if (m[k].car == t.car) return;
+            Move x{t.car, -1, -1, !(t.car == lastDriven_), false, {}};
+            if (!where(t.car, x.p)) return;  // gone
+            uint64_t dh = 0;
+            if (call(0x8F49AC9944BF22DDull, {t.car.a, t.car.b, s32(-1)}, &dh) || dh) return;  // GET_PED_IN_VEHICLE_SEAT: someone at the wheel
+            AcquireSRWLockShared(&g_homesLock);
+            const Home* h = homeOf(t.id);
+            x.to = h && h->lot == lot ? h->space : -1;
+            ReleaseSRWLockShared(&g_homesLock);
+            if (x.to < 0 || x.to >= n || pinned(t.car, x.to)) return;
+            bool inLot = false;  // a car is moved only inside the lot: near one of its spaces
+            for (int b = 0; b < kAll[lot].count && !inLot; b++) {
+                const float dx = kAll[lot].bays[b].x - x.p[0], dy = kAll[lot].bays[b].y - x.p[1];
+                inLot = dx * dx + dy * dy < kInLotM * kInLotM;
+            }
+            if (!inLot) return;
+            x.at = bayOf(lot, t.car);
+            m[count++] = x;
+        };
+        for (int k = 0; k < tags_; k++) add(tagList_[k]);
+        for (int k = 0; k < driven_; k++) add(drivenList_[k]);
+        if ((lastDriven_.a || lastDriven_.b) && !tagOf(lastDriven_) && !saidUnknown_) {
+            saidUnknown_ = true;
+            game::logf("guard: the active car is not known to the lot: it is held when another is driven, but moved only once it is put away and out again");
+        }
+        int occ[kMost];
+        for (int& o : occ) o = -1;
+        bool any = false;
+        for (int i = 0; i < count; i++) {
+            if (m[i].at >= 0 && m[i].at < kMost && occ[m[i].at] < 0) occ[m[i].at] = i;
+            any |= m[i].at != m[i].to;
+        }
+        if (!any) {  // every known car at its home: they stand by the points, no need to put them out anew
+            if (g_shown[lot] != g_placed[lot]) {
+                bool unknown = false;
+                for (int b = 0; b < n && b < kMost; b++) unknown |= (onBay[b].a || onBay[b].b) && !tagOf(onBay[b]);
+                if (!unknown) {
+                    g_shown[lot] = g_placed[lot].load(), shown_ = g_shown[lot];
+                    uint64_t stamp = g_placedStored[lot];
+                    g_stored[lot].compare_exchange_strong(stamp, 0);
+                }
+            }
+            if (waiting_) waiting_ = 0;
+            return;
+        }
+        auto overlaps = [&](const float (&q)[3], const Bay& there) {
+            const float h = there.heading * 0.01745329252f, dx = q[0] - there.x, dy = q[1] - there.y;
+            const float side = dx * std::cos(h) + dy * std::sin(h), along = -dx * std::sin(h) + dy * std::cos(h);
+            return std::fabs(side) < kOverlapSideM && std::fabs(along) < kOverlapAlongM;
+        };
+        auto playerOff = [&](int to) {  // the player does not stand in it, and the car the player is in is not over it
+            const Bay& there = kAll[lot].bays[to];
+            float side, along;
+            inSpace(there, mine, side, along);
+            if (std::fabs(side) < kPlayerInSpaceSideM && std::fabs(along) < kPlayerInSpaceAlongM) return false;
+            float q[3];
+            return !((using_.a || using_.b) && where(using_, q) && overlaps(q, there));
+        };
+        auto clear = [&](int to) {  // empty: and no other car over it
+            if (!playerOff(to)) return false;
+            const Bay& there = kAll[lot].bays[to];
+            Car other{};
+            other.a = call(0xC9BAE7E4AD0BA2FCull, {two(there.x, there.y), two(there.z, 0), f32(kOnSpaceM), 0, kFlags}, &other.b);  // GET_CLOSEST_VEHICLE
+            if (!other.a && !other.b) return true;
+            for (int k = 0; k < count; k++)
+                if (m[k].car == other) return true;  // ours: it stands where the plan says
+            float q[3];
+            return !(where(other, q) && overlaps(q, there));
+        };
+        for (bool more = true; more;) {
+            more = false;
+            for (int i = 0; i < count; i++) {
+                if (m[i].goes || m[i].at == m[i].to) continue;
+                const int j = occ[m[i].to];
+                if (j < 0 ? clear(m[i].to) : (j != i && m[j].goes && playerOff(m[i].to))) m[i].goes = more = true;
+            }
+        }
+        for (int i = 0; i < count; i++) {  // rings
+            if (m[i].goes || m[i].at == m[i].to || m[i].at < 0) continue;
+            int k = i, steps = 0;
+            bool ring = false, ok = true;
+            while (steps++ < count) {
+                ok &= playerOff(m[k].to);
+                const int j = occ[m[k].to];
+                if (j < 0 || m[j].at == m[j].to) break;
+                if (j == i) {
+                    ring = true;
+                    break;
+                }
+                k = j;
+            }
+            if (!ring || !ok) continue;
+            for (int s = 0, at = i; s < steps; s++, at = occ[m[at].to]) m[at].goes = true;
+        }
+        const bool noseIn = settings::now().noseIn != 0;
+        int moved = 0, waiting = 0;
+        // The player's active car first (it stands on its wheels and could be pushed), then the held ones, which no car moves.
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < count; i++) {
+                if (m[i].held != (pass == 1)) continue;
+                if (m[i].at == m[i].to) continue;
+                if (!m[i].goes) {
+                    waiting++;
+                    continue;
+                }
+                const Car& car = m[i].car;
+                const Bay& there = kAll[lot].bays[m[i].to];
+                float up = 0.5f;
+                if (m[i].at >= 0) {
+                    const float d = m[i].p[2] - kAll[lot].bays[m[i].at].z;
+                    if (d > -1 && d < 2) up = d;
+                }
+                call(0x53E25C7ADC65CCAEull, {car.a, car.b, two(there.x, there.y), two(there.z + up, 0), 0, 0, 0, 0});  // SET_ENTITY_COORDS_NO_OFFSET
+                face(car, lots::heading(there.heading, noseIn), !m[i].held);
+                moved++;
+            }
+        if (moved || waiting != waiting_) {
+            waiting_ = waiting;
+            game::logf("guard: %d cars moved to their home spaces at the lot by home %d, %d wait for a clear space", moved, kAll[lot].home, waiting);
+        }
+    }
+    static void set(const Car& c, bool held) {
+        call(0x294E68AB82610485ull, {c.a, c.b, held});   // FREEZE_ENTITY_POSITION
+        call(0x3BD903475A3C78C9ull, {c.a, c.b, held});   // SET_ENTITY_INVINCIBLE
+        call(0x17EEABE3B407ECE5ull, {c.a, c.b, !held});  // SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED
+        call(0xDD0FC4180A6C4582ull, {c.a, c.b, held});   // _SET_VEHICLE_DEFORMATION_DISABLED
+        call(0xCAEF901A142F5B16ull, {c.a, c.b, !held});  // SET_VEHICLE_TYRES_CAN_BURST
+        call(0x9076F4470511F663ull, {c.a, c.b, held ? 0xFFFFu : 0u, 0});  // SET_ENTITY_PROOFS: bullets, fire, blasts, hits... (the glass too)
+        call(0x763A381E2860FF6Bull, {c.a, c.b, !held});  // _SET_VEHICLE_PART_CAN_BE_DAMAGED: windows, doors, bumpers
+    }
+    void hold(const Car& c) {
+        set(c, true);
+        // The glass breaks whatever the car's proofs say: put right (the car itself takes no damage while held). Only broken glass: an
+        // open door or trunk counts as a window gone for the game, and the repair shuts them. Once in 3 s at most for a car.
+        if (call(0x21198AC5880B28ACull, {c.a, c.b}) & 0xFF) return;  // _ARE_ALL_VEHICLE_WINDOWS_UNBROKEN
+        // The repair shuts every door and the trunk: so it waits until they are shut and the player is a few metres away.
+        for (int door = 0; door < 6; door++)
+            if (call(0xC3856EF8851E6EEBull, {c.a, c.b, static_cast<uint64_t>(door)}) & 0xFF) return;  // IS_VEHICLE_DOOR_FULLY_OPEN
+        {
+            uint64_t half = 0;
+            Car me{};
+            me.a = call(0x6471F11FF69D8A77ull, {}, &half), me.b = half;  // PLAYER_PED_ID
+            float a[3], b[3];
+            if (where(me, a) && where(c, b) && (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) < kRepairAwayM * kRepairAwayM) return;
+        }
+        const ULONGLONG now = GetTickCount64();
+        int slot = -1;
+        for (int k = 0; k < kMost && slot < 0; k++)
+            if (fixed_[k].car == c) slot = k;
+        if (slot >= 0 && now < fixed_[slot].at + 3000) return;
+        if (slot < 0) slot = static_cast<int>(fixedNext_++ % kMost);
+        fixed_[slot] = {c, now};
+        call(0x562E51A9867EED7Dull, {c.a, c.b});  // SET_VEHICLE_FIXED
+        set(c, true);                             // held again at once: no jump
+        game::logf("guard: a held car's broken glass put right");
+    }
+    void letGo(const Car& c) {
+        forgetGone();  // first: a gone car must not keep the name of the one now driven
+        set(c, false);
+        int at = -1;
+        for (int k = 0; k < driven_; k++)
+            if (drivenList_[k].car == c) at = k;
+        uint64_t id = 0;
+        if (const Tag* t = tagOf(c); t && t->id) id = t->id;
+        else id = byName(c);
+        uint64_t mh = 0;
+        const uint64_t model = call(0x6DEF2C9A2589560Cull, {c.a, c.b}, &mh);  // GET_ENTITY_MODEL
+        if (at < 0 && driven_ < kMost) drivenList_[driven_++] = {c, id, model};  // remembered wherever it goes, held again once another is driven
+        else if (at >= 0) drivenList_[at].model = model;
+        else if (at >= 0 && !drivenList_[at].id) drivenList_[at].id = id;
+        game::logf("guard: the player took the wheel of a car%s: it is their active car, free; the one before is held again",
+                   id ? "" : " the lot does not know");
+    }
+    // The cars the player drove that are gone (put away, wrecked, too far): forgotten. The game gives their handles to other cars
+    // later, so one whose handle has another model now is gone as well.
+    void forgetGone() {
+        for (int k = 0; k < driven_; k++) {
+            const Tag& d = drivenList_[k];
+            uint64_t mh = 0;
+            const bool there = (call(0xD1F0E9882BD42914ull, {d.car.a, d.car.b}) & 0xFF) != 0;  // DOES_ENTITY_EXIST
+            if (there && (!d.model || call(0x6DEF2C9A2589560Cull, {d.car.a, d.car.b}, &mh) == d.model)) continue;  // GET_ENTITY_MODEL
+            if (d.car == lastDriven_) lastDriven_ = {};
+            drivenList_[k--] = drivenList_[--driven_];
+        }
+    }
+    // A car the lot did not put out in this visit: which car of the lot it is, by its name. Only when one car with a home in this lot
+    // has that name and no other car here is known as it. 0: not known.
+    uint64_t byName(const Car& c, bool quiet = false) {
+        if (lot_ < 0) return 0;
+        uint64_t mh = 0;
+        const uint64_t model = call(0x6DEF2C9A2589560Cull, {c.a, c.b}, &mh);                    // GET_ENTITY_MODEL
+        const uint32_t key = static_cast<uint32_t>(call(0x18E48FD30685E9FAull, {model}));  // GET_DISPLAY_NAME_FROM_VEHICLE_MODEL
+        char name[64] = "";
+        if (!names::text(key, name, sizeof(name))) return 0;
+        uint64_t id = 0;
+        int found = 0;
+        AcquireSRWLockShared(&g_homesLock);
+        for (int i = 0; i < g_homeCount; i++) {
+            const Home& h = g_homes[i];
+            if (h.lot != lot_ || h.space < 0 || strcmp(h.name, name)) continue;
+            bool taken = false;
+            for (int k = 0; k < tags_ && !taken; k++) taken = tagList_[k].id == h.car && !(tagList_[k].car == c);
+            for (int k = 0; k < driven_ && !taken; k++) taken = drivenList_[k].id == h.car && !(drivenList_[k].car == c);
+            if (!taken) id = h.car, found++;
+        }
+        ReleaseSRWLockShared(&g_homesLock);
+        if (!quiet || found == 1)
+            game::logf("guard: a car the lot did not put out, %s: %s", name, found == 1 ? "known by its name" : found ? "more than one car of the lot has that name" : "no car of the lot has that name");
+        return found == 1 ? id : 0;
+    }
+    void sayName(int lot, int space, const Car& c, uint64_t id) {
+        uint64_t mh = 0;
+        const uint64_t model = call(0x6DEF2C9A2589560Cull, {c.a, c.b}, &mh);                    // GET_ENTITY_MODEL
+        const uint32_t key = static_cast<uint32_t>(call(0x18E48FD30685E9FAull, {model}));  // GET_DISPLAY_NAME_FROM_VEHICLE_MODEL
+        char name[64] = "";
+        const bool has = names::text(key, name, sizeof(name));
+        game::logf("guard: lot by home %d, space %d: car %016llX, %s", kAll[lot].home, space + 1, static_cast<unsigned long long>(id), has ? name : "?");
+        if (!has) return;
+        AcquireSRWLockExclusive(&g_homesLock);
+        if (Home* h = homeOf(id); h && strcmp(h->name, name)) snprintf(h->name, sizeof(h->name), "%s", name), g_homesDirty = true;
+        ReleaseSRWLockExclusive(&g_homesLock);
+    }
+    int kept_ = 0, lot_ = -1, shown_ = -1, tags_ = 0, waiting_ = 0;
+    bool saidUnknown_ = false;
+    Car lastDriven_{};
+    Tag tagList_[kMost], drivenList_[kMost];
+    int driven_ = 0, pins_ = 0;
+    Pin pinList_[kMost];
+    struct Fixed { Car car; ULONGLONG at; };
+    Fixed fixed_[kMost] = {};
+    unsigned fixedNext_ = 0;
+    Car driving_{};
+    ULONGLONG next_ = 0;
+};
 
 void script() {
     for (bool told = false; !g_ready || !g_hooked; host::wait(0)) {
@@ -1142,7 +2040,10 @@ void script() {
     bool noFlag[kLots] = {};
     AtLots at;
     at.goOn();
+    Guard guard;
     int loads = g_loads, had = -1, homeWas = 0;
+    ULONGLONG countAt = 0;
+    int carsWere[kLots] = {-1, -1, -1, -1};
     ULONGLONG look = 0;
     ULONGLONG paintAgain = 0;  // when a picture may be tried again that VISE didn't take
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
@@ -1158,10 +2059,14 @@ void script() {
             gate.saveLoaded();
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
+            guard.saveLoaded();
+            countAt = 0;
+            for (int& c : carsWere) c = -1;
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
         at.letGo();
+        guard.everyFrame(now);
         if (now < look) continue;
         look = now + 500;
         uint64_t half = 0;  // a handle is two values
@@ -1216,6 +2121,19 @@ void script() {
                 else paintAgain = now + 30000;
                 break;  // one at a time: it takes a moment
             }
+        guard.look(now, owned);
+        if (now >= countAt) {  // how many cars each lot has: the number on its icon
+            countAt = now + 3000;
+            int n[kLots];
+            countCars(n);
+            for (int g = 0; g < kLots; g++) {
+                if (!g_owned[g]) n[g] = 0;
+                if (n[g] != carsWere[g]) carsWere[g] = n[g], game::logf("the lot by home %d has %d cars", kAll[g].home, n[g]);
+                icons::setCars(g, n[g]);
+            }
+            if (sure) g_rearrange = true;
+        }
+        if (sure && g_rearrange.exchange(false)) arrangeLots(owned);
         for (int g = 0; g < kLots; g++) icons::keep(g, home ? lots::iconFor(g_owned[g], lots::onSale(g, home)) : lots::iconFor(g_owned[g], false));
         for (int g = 0; g < kLots; g++) {
             if (!sure || !(lots::onSale(g, home) || g_owned[g])) continue;  // one got for free is in the app too

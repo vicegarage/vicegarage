@@ -11,8 +11,25 @@
 namespace lots {
 
 Settings defaults() {
-    Settings s{kHighestFirst, {}, 0, 0};
+    Settings s{kHighestFirst, {}, 0, 0, {}};
     for (int i = 0; i < kLots; i++) s.dollars[i] = kAll[i].dollars;
+    for (int g = 0; g < kLots; g++)
+        for (int k = 0; k < kArrangeMost; k++) s.space[g][k] = static_cast<uint8_t>(k);
+    return s;
+}
+
+int arranged(int lot) { return lot < 0 || lot >= kLots || lot == kTower ? 0 : kAll[lot].count < kArrangeMost ? kAll[lot].count : kArrangeMost; }
+int bayOf(const Settings& s, int lot, int slot) { return slot >= 0 && slot < arranged(lot) ? s.space[lot][slot] : slot; }
+int slotAt(const Settings& s, int lot, int bay) {
+    for (int k = 0; k < arranged(lot); k++)
+        if (s.space[lot][k] == bay) return k;
+    return bay;
+}
+Settings swapBays(Settings s, int lot, int a, int b) {
+    const int n = arranged(lot);
+    if (a < 0 || b < 0 || a >= n || b >= n || a == b) return s;
+    const int sa = slotAt(s, lot, a), sb = slotAt(s, lot, b);
+    s.space[lot][sa] = static_cast<uint8_t>(b), s.space[lot][sb] = static_cast<uint8_t>(a);
     return s;
 }
 
@@ -40,18 +57,42 @@ Settings read(const std::string& text) {
             if (!strcmp(way, "in") || !strcmp(way, "out")) s.noseIn = way[0] == 'i';
         } else if (char goes[16]; sscanf_s(line.c_str(), " cars go to = %15[^\r\n]", goes, static_cast<unsigned>(sizeof(goes))) == 1) {
             if (!strcmp(goes, "nearest garage") || !strcmp(goes, "lots first")) s.nearest = goes[0] == 'n';
+        } else if (int at = 0; sscanf_s(line.c_str(), " spaces home %d =%n", &home, &at) == 1 && at > 0 && home >= 2 && home < 2 + kLots) {
+            // "spaces home 2 = 3, 1, 2, ...": the space of each car slot, 1 on. Only a whole shuffle of all its spaces counts.
+            const int g = home - 2, n = arranged(g);
+            uint8_t space[kArrangeMost];
+            uint64_t seen = 0;
+            int k = 0;
+            for (const char* p = line.c_str() + at; k < n;) {
+                char* end = nullptr;
+                const long v = strtol(p, &end, 10);
+                if (end == p || v < 1 || v > n || (seen >> (v - 1) & 1)) break;
+                seen |= 1ull << (v - 1), space[k++] = static_cast<uint8_t>(v - 1);
+                p = end;
+                while (*p == ' ' || *p == ',') p++;
+            }
+            if (n && k == n) memcpy(s.space[g], space, size_t(n));
         }
     }
     return s;
 }
 
 std::string write(const Settings& s) {
-    char b[400];
+    char b[2400];
     int n = snprintf(b, sizeof(b), "; ViceGarage. The lots by the home they come with, 2 to 5.\r\npriority = %d, %d, %d, %d\r\n", s.order.lot[0] + 2, s.order.lot[1] + 2,
                      s.order.lot[2] + 2, s.order.lot[3] + 2);
     for (int i = 0; i < kLots; i++) n += snprintf(b + n, sizeof(b) - n, "price home %d = %u\r\n", i + 2, s.dollars[i]);
     n += snprintf(b + n, sizeof(b) - n, "cars = nose %s\r\n", s.noseIn ? "in" : "out");
-    snprintf(b + n, sizeof(b) - n, "cars go to = %s\r\n", s.nearest ? "nearest garage" : "lots first");
+    n += snprintf(b + n, sizeof(b) - n, "cars go to = %s\r\n", s.nearest ? "nearest garage" : "lots first");
+    for (int g = 0; g < kLots; g++) {
+        const int count = arranged(g);
+        bool moved = false;
+        for (int k = 0; k < count; k++) moved |= s.space[g][k] != k;
+        if (!moved) continue;
+        n += snprintf(b + n, sizeof(b) - n, "spaces home %d =", g + 2);
+        for (int k = 0; k < count && n < int(sizeof(b)) - 8; k++) n += snprintf(b + n, sizeof(b) - n, "%s %d", k ? "," : "", s.space[g][k] + 1);
+        n += snprintf(b + n, sizeof(b) - n, "\r\n");
+    }
     return b;
 }
 

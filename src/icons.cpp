@@ -1,7 +1,9 @@
 #include "icons.h"
 
 #include <atomic>
+#include <initializer_list>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 #include "game.h"
@@ -25,6 +27,15 @@ uint64_t two(float x, float y) {
     return a | uint64_t(b) << 32;
 }
 bool exists(int32_t id) { return id && (host::native(0xBF7F4C4E327D05E8ull, {static_cast<uint32_t>(id)}) & 0xFF); }  // DOES_BLIP_EXIST
+
+// The game's number badges 1 to 20: modifier styles that each add a badge sprite with that number (found on the map, 2026-12-22).
+constexpr uint32_t kNumberBadge[20] = {0xE345A582, 0xF48FC816, 0xCEFBFCEF, 0xD2290349, 0x3E51DB99, 0x4F877E04, 0x199C122E,
+                                       0x2BD6B6A3, 0x515E81AE, 0x8DDC99FB, 0x9F823D46, 0x73F1E636, 0x62AC43AB, 0x581F2E91,
+                                       0x45E48A1C, 0xC9C991E4, 0xBF8F7D70, 0xAE5CDB0B, 0x831B8489, 0xA7724C0E};
+std::atomic<int> g_cars[lots::kLots];
+uint32_t g_badge[lots::kLots];  // the badge on that icon, 0: none
+int32_t g_badged[lots::kLots];  // the icon that has the badge, 0: none
+
 
 // What the realty app asks for "Set destination" and "View on map": a place's icon, and its position.
 // The game looks these up among its own places only. Never answer its other question, which place an icon is of (0x2F6A7C0):
@@ -98,6 +109,26 @@ template <int I> void hkAbout(Call* c) {
 }
 constexpr Native kOurs[kAbouts] = {&hkAbout<0>, &hkAbout<1>, &hkAbout<2>, &hkAbout<3>, &hkAbout<4>};
 
+// Which place an icon on the map is of, as the map's script asks it when the cursor is on an icon
+// (_FIND_BLIP_LOCATION and _FIND_BLIP_LOCATION_AND_INDEX). The game knows none for ours, so the map showed nothing about the lot.
+// With its place, the map shows the lot as it shows the game's garages: its card lists the cars in it. Only these two natives,
+// never the game's own lookup (see above: the route).
+constexpr Hook kBlipPlace[] = {{0x3CD0560, 16, 0x27A4359B9BD3264ull}, {0x3CD0510, 16, 0x53B8F673D4E6A848ull}};
+constexpr int kBlipPlaces = sizeof(kBlipPlace) / sizeof(kBlipPlace[0]);
+Native o_blipPlace[kBlipPlaces];
+template <int I> void hkBlipPlace(Call* c) {
+    o_blipPlace[I](c);
+    if (!c || c->argc < 1 || !c->ret || c->retc < 1 || c->ret[0] != 0) return;
+    const int32_t id = static_cast<int32_t>(c->args[0]);
+    if (!id) return;
+    for (int i = 0; i < lots::kLots; i++)
+        if (g_made[i].id.load() == id) {
+            c->ret[0] = lots::kAll[i].place;
+            return;
+        }
+}
+constexpr Native kOursBlipPlace[kBlipPlaces] = {&hkBlipPlace<0>, &hkBlipPlace<1>};
+
 // The way from a place up to the top of the map's groups, the place itself first: the map opens the groups on it one by one.
 // Ours are in no group, so theirs is the way of one of the game's garages, with our place at its start: of one the player owns
 // for an owned one of ours, else of one that is for sale.
@@ -145,10 +176,19 @@ bool untouched(uint8_t* gameBase, const Hook& h) {
 const char* onMap(uint8_t* gameBase) {
     bool clean = untouched(gameBase, kEntries) && untouched(gameBase, kPath);
     for (const Hook& h : kAbout) clean &= untouched(gameBase, h);
+    bool cards = true;
+    for (const Hook& h : kBlipPlace) cards &= untouched(gameBase, h);
     if (!clean) return "another mod uses the same game code";
     for (int i = 0; i < kAbouts; i++)
         if (const char* why = host::hook(kAbout[i].at, reinterpret_cast<void*>(kOurs[i]), reinterpret_cast<void**>(&o_about[i]))) return why;
     if (const char* why = host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries))) return why;
+    if (!cards) game::logf("the map shows no cards for the lots: another mod uses the same game code");
+    else
+        for (int i = 0; i < kBlipPlaces; i++)
+            if (const char* why = host::hook(kBlipPlace[i].at, reinterpret_cast<void*>(kOursBlipPlace[i]), reinterpret_cast<void**>(&o_blipPlace[i]))) {
+                game::logf("the map shows no cards for the lots: %s", why);
+                break;
+            }
     return host::hook(kPath.at, reinterpret_cast<void*>(&hkPath), reinterpret_cast<void**>(&o_path));  // last: the map looks for ours only when the rest is in
 }
 
@@ -160,11 +200,27 @@ const char* answer(uint8_t* gameBase) {
     return why ? why : host::hook(kPositionOf.at, reinterpret_cast<void*>(&hkPositionOf), reinterpret_cast<void**>(&o_positionOf));
 }
 
+// Puts the number badge on the lot's icon, or takes it off, as the cars in the lot say.
+void badge(int lot) {
+    const Made& m = g_made[lot];
+    const int32_t id = m.id;
+    const int cars = g_cars[lot];
+    const uint32_t want = id && m.icon == lots::Icon::owned && cars > 0 ? kNumberBadge[(cars > 20 ? 20 : cars) - 1] : 0;
+    if (g_badged[lot] != id) g_badged[lot] = 0, g_badge[lot] = 0;  // a new icon has none
+    if (want == g_badge[lot]) return;
+    if (g_badge[lot] && exists(id)) host::native(0xC2873E904FA62842ull, {static_cast<uint32_t>(id), g_badge[lot]});  // BLIP_REMOVE_MODIFIER
+    g_badge[lot] = 0;
+    if (want && host::native(0x40E921D099D2C9B5ull, {static_cast<uint32_t>(id), want}) & 0xFF) g_badge[lot] = want;  // BLIP_ADD_MODIFIER
+    g_badged[lot] = id;
+}
+
+void setCars(int lot, int cars) { g_cars[lot] = cars; }
+
 void keep(int lot, lots::Icon icon) {
     Made& m = g_made[lot];
     const int32_t old = m.id;
     const bool there = exists(old);
-    if (there && m.icon == icon) return;
+    if (there && m.icon == icon) return badge(lot);
     if (there) {
         m.id = 0;
         alignas(16) int32_t id[4] = {old};
@@ -179,6 +235,7 @@ void keep(int lot, lots::Icon icon) {
     host::native(0xF812ADA38B08B2CDull, {id, kGarage, 0});  // SET_BLIP_SPRITE
     host::native(0xDDBB343E2839E45Eull, {id, l.place});     // _BLIP_SET_TEXT_BY_HASH: the lot's name
     m.id = made;
+    badge(lot);
 }
 
 }  // namespace icons
