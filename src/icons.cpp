@@ -169,14 +169,15 @@ bool untouched(uint8_t* gameBase, const Hook& h) {
 const char* onMap(uint8_t* gameBase) {
     bool clean = untouched(gameBase, kEntries) && untouched(gameBase, kPath);
     for (const Hook& h : kAbout) clean &= untouched(gameBase, h);
-    for (const Hook& h : kPlaceOf) clean &= untouched(gameBase, h);
-    clean &= untouched(gameBase, kFlags);
+    bool cards = untouched(gameBase, kFlags);
+    for (const Hook& h : kPlaceOf) cards &= untouched(gameBase, h);
     if (!clean) return "another mod uses the same game code";
     for (int i = 0; i < kAbouts; i++)
         if (const char* why = host::hook(kAbout[i].at, reinterpret_cast<void*>(kOurs[i]), reinterpret_cast<void**>(&o_about[i]))) return why;
-    for (int i = 0; i < 2; i++)
-        if (const char* why = host::hook(kPlaceOf[i].at, reinterpret_cast<void*>(kOurPlaceOf[i]), reinterpret_cast<void**>(&o_placeOf[i]))) return why;
-    if (const char* why = host::hook(kFlags.at, reinterpret_cast<void*>(&hkFlags), reinterpret_cast<void**>(&o_flags))) return why;
+    // Without these the map only says less about our lots; the rest works.
+    const char* less = cards ? host::hook(kFlags.at, reinterpret_cast<void*>(&hkFlags), reinterpret_cast<void**>(&o_flags)) : "another mod uses the same game code";
+    for (int i = 0; i < 2 && !less; i++) less = host::hook(kPlaceOf[i].at, reinterpret_cast<void*>(kOurPlaceOf[i]), reinterpret_cast<void**>(&o_placeOf[i]));
+    if (less) game::logf("the map shows only the names of our lots: %s", less);
     if (const char* why = host::hook(kEntries.at, reinterpret_cast<void*>(&hkEntries), reinterpret_cast<void**>(&o_entries))) return why;
     return host::hook(kPath.at, reinterpret_cast<void*>(&hkPath), reinterpret_cast<void**>(&o_path));  // last: the map looks for ours only when the rest is in
 }
