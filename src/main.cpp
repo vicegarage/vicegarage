@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.4.3";
+constexpr char kVersion[] = "0.4.4";
 
 const char* start() {
     backup::start();
