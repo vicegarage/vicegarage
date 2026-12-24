@@ -332,7 +332,6 @@ void keep() {
     if (!g_base || now < next) return;
     next = now + 500;
     store();
-    if (g_in && untouched()) g_in = false, since = now, game::logf("the other mod's hook of the app's rows is gone, and ours with it: going in again");
     if (g_in) return;
     if (!since) since = now;
     const bool pics = picsInstalled(), clean = untouched(), other = !clean && host::linkable(kRowAdded);
@@ -362,10 +361,11 @@ bool lineThere() {
 // would take it for another line): that is judged by the lines themselves, not by what was heard since.
 bool message(uint32_t* out) {
     uint32_t m[3];
-    if (!g_in || !copy(m, out, sizeof(m))) return false;
+    if (!copy(m, out, sizeof(m))) return false;
     if (m[0] == kFocus && m[2] < 1000) g_focus = m[2], g_focusAt = m[1];
     if (m[0] != kSelected) return false;
-    if (m[2] == kPageRows) {  // a car's lines open
+    if (m[2] == kPageRows) {  // a car's lines open: the ones before are gone, wherever they were
+        g_linesField = 0, g_lineOf = 0, g_moved = false;
         g_car = m[1] == g_focusAt ? storedAt(g_focus) : 0;
         if (g_car && (m[1] >= g_stored.size() || g_stored[m[1]] != g_car)) g_car = 0;  // not the row we think it is
         return false;
