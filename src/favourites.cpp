@@ -204,7 +204,7 @@ void pageRow(uint64_t field, uint64_t array, uint32_t n) {
 // A car's lines are complete with "Rename": Request, Set Destination, Rename, and ours goes behind them, into the fourth place of the game's array.
 // A car with no free delivery left has four lines of the game's (Request for money, Free 0/3, Set Destination, Rename) and the array is full; a longer
 // array of ours in its place stops the game. There the line that only says "Free 0/3" gives its place: the two behind it move up, ours is last
-// again, and what the screen tells the app about the second and third line is told about the third and fourth (message()). A "Free" line
+// again, and a press on the second or third line is told to the app as one on its third or fourth (message()). A "Free" line
 // that still has deliveries (+0x14 of its row) is never taken out.
 // 1 when ours was added behind the others, 2 when it took the place, 0 when the lines are not what we know.
 int ourLine(uint64_t list, uint64_t array, uint32_t n) {
@@ -360,6 +360,12 @@ void keep() {
     game::logf("favourites in the delivery app%s", other ? " (in front of another mod's hook of its rows)" : "");
 }
 
+// Whether the lines the app last made still have ours.
+bool lineThere() {
+    const uint64_t list = rd<uint64_t>(g_linesField), array = rd<uint64_t>(list + 8);
+    return g_line && inScript(list) && inScript(array) && rd<uint32_t>(list + 0x10) == 4 && rd<uint64_t>(array + 0x28 + 8ull * g_ours) == reinterpret_cast<uint64_t>(g_line);
+}
+
 // The screen says which row has the focus (its place in its section, then its number on the page), and which was pressed (its place in its
 // section only, the same for all three sections): so the row that had the focus last tells which car's lines open.
 // Once our line is among a car's lines, a press on it never reaches the app, whatever else happened in between (the app would take it for
@@ -368,16 +374,7 @@ bool message(uint32_t* out) {
     uint32_t m[3];
     if (!g_in || !copy(m, out, sizeof(m))) return false;
     SEEN("message %08X %08X %08X, focus %u, car %08X, line of %08X%s", m[0], m[1], m[2], g_focus, g_car, g_lineOf, g_moved ? " (moved)" : "");
-    const bool moved = g_lineOf && g_moved;
-    if (m[0] == kFocus) {
-        if (moved && !m[2] && m[1] >= 1 && m[1] <= 3) {  // a line that is not where the app has it; ours is "Free 0/3" to the app, which does nothing with it
-            const uint32_t to = m[1] == 3 ? 1 : m[1] + 1;
-            copy(out + 1, &to, 4);
-        } else if (m[2] < 1000 && (m[2] || !g_lineOf)) {
-            g_focus = m[2], g_focusAt = m[1];
-        }
-        return false;
-    }
+    if (m[0] == kFocus && m[2] < 1000) g_focus = m[2], g_focusAt = m[1];
     if (m[0] != kSelected) return false;
     if (m[2] == kPageRows) {  // a car's lines open
         g_lineOf = 0, g_moved = false;
@@ -386,9 +383,10 @@ bool message(uint32_t* out) {
         return false;
     }
     if (m[2] != kLines || !g_lineOf) return false;
+    if (!lineThere()) return g_lineOf = 0, g_moved = false, false;  // the app has made other lines since
     if (m[1] != g_ours) {
         const uint32_t to = m[1] + 1;
-        if (moved && (m[1] == 1 || m[1] == 2)) copy(out + 1, &to, 4);
+        if (g_moved && (m[1] == 1 || m[1] == 2)) copy(out + 1, &to, 4);  // the app has them one further down
         return false;
     }
     AcquireSRWLockExclusive(&g_lock);
