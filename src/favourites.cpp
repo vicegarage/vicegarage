@@ -40,6 +40,7 @@ constexpr uint64_t kRowSum = 0x1C9725A5486C6443ull;
 constexpr uint32_t kKinds[] = {0x682549AA, 0xAC87DCA2, 0xE3C9FC15, 0x64B67C65, 0x525CC367};  // the icons of a car, motorcycle, van, bicycle, boat
 constexpr uint32_t kStar = 0xF325A796;                                                        // BLIP_EMOJI_STAR
 constexpr uint32_t kRename = 0xE9053BC4, kFree = 0xBAAE316F;  // the texts of two of a car's lines
+constexpr uint32_t kOurs = 3;                                 // ours is always the fourth
 constexpr uint32_t kSelected = 0xB841988C, kFocus = 0x984750E7;  // messages of the phone's screen: what happened, then which row, then in which list
 constexpr uint32_t kPageRows = 0x2550B557, kLines = 0xAF0B18D6;  // the page's rows of cars, whatever their section; a car's lines
 constexpr uint64_t kScriptSize = 0x10000000;  // script memory lies elsewhere under each runner: what is near the page being filled counts
@@ -52,26 +53,22 @@ std::atomic<bool> g_in{false};
 SRWLOCK g_lock = SRWLOCK_INIT;
 std::vector<uint32_t> g_favs;  // in the order they were marked
 bool g_changed = false;        // not in the save yet
+bool g_unread = false;         // script only: this save's favourites could not be read
 
 // The page as it was last filled: the game's scripts run one after the other, so these need no lock.
 uint64_t g_page = 0;
 std::vector<uint32_t> g_out, g_stored, g_impounded;  // the keys, the stored ones as arranged
 std::vector<uint32_t> g_empty;                       // the rows that say "Empty"
+std::vector<uint32_t> g_registered;                  // the keys of the registered cars when the page was made
 bool g_found = false;
 uint32_t g_focus = 0, g_focusAt = 0;  // the row of the page that had the focus last: its number, and its place in its section
 uint32_t g_car = 0;        // the stored car whose row was pressed last, 0: another kind of car. Its lines get ours
 uint32_t g_lineOf = 0;     // the car whose lines have ours now
-uint32_t g_ours = 0;       // which of the lines is ours
 bool g_moved = false;      // ours took the place of "Free 0/3": the screen's second and third line are the app's third and fourth
 // Our line: the box (3 words), then the row (4).
 // Never freed: the game's list may still point to it when the mod goes.
 uint64_t* g_line = nullptr;
 uint64_t g_linesField = 0; // where the lines were added
-#ifdef VG_TEST_FAVS  // a build for the test environment only: says what it sees
-#define SEEN(...) game::logf("FAV " __VA_ARGS__)
-#else
-#define SEEN(...) (void)0
-#endif
 
 template <class T> T rd(uint64_t at) {
     T v{};
@@ -92,25 +89,24 @@ bool keysOf(uint64_t list, const std::vector<uint32_t>& registered, std::vector<
     const uint64_t array = rd<uint64_t>(list + 8);
     const uint32_t n = rd<uint32_t>(list + 0x10);
     keys.clear();
-    if (!n) return true;
     if (!inScript(array) || !fr::carList(n, rd<uint32_t>(array + 8), rd<uint32_t>(array + 0x10))) return false;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t key = rd<uint32_t>(array + 0x28 + 0x40ull * i + 0x34);
-        if (!fr::has(registered, key)) { SEEN("list %llX: car %u of %u has key %08X, not a registered one", list, i, n, key); return false; }
+        if (!fr::has(registered, key)) return false;
         keys.push_back(key);
     }
     return true;
 }
 
-// The three lists, nearest to the page first. Memory that can't be read counts as empty, and is read without a fault: a fault is slow.
+// The three lists. The script made them shortly before the page, so they lie a little before it: looked for from the page's end downwards, as
+// ViceGaragePics does, so that both find the same ones. Memory that can't be read counts as empty, and is read without a fault: a fault is slow.
 bool find(uint64_t field, uint64_t (&lists)[3]) {
     static std::vector<uint64_t> mem;
-    static std::vector<uint32_t> registered;
+    std::vector<uint32_t>& registered = g_registered;
     const uint64_t end = (field & ~uint64_t{0xFFF}) + kAhead, start = end - kBack - kAhead;
     if (field < 0x10000 + uint64_t{kBack}) return false;
     registered.resize(fr::kRoom + 8);
     registered.resize(static_cast<size_t>(property::carKeys(registered.data(), static_cast<int>(registered.size()))));
-    SEEN("%zu registered cars: %08X %08X %08X", registered.size(), registered.size() > 0 ? registered[0] : 0, registered.size() > 1 ? registered[1] : 0, registered.size() > 2 ? registered[2] : 0);
     if (registered.empty()) return false;
     mem.assign((kBack + kAhead) / 8, 0);
     for (uint64_t p = start; p < end; p += 0x1000) {
@@ -152,12 +148,10 @@ void star(uint64_t row, bool on) {
     if (sign != to && (!sign || sign == kStar)) copy(reinterpret_cast<void*>(row + 0x20), &to, 4);  // never over a sign of the game's
 }
 
-// A favourite that is in none of the lists any more was sold or lost: it goes. One that is out or impounded stays.
+// A favourite that is no registered car any more was sold or lost: it goes. One that is out or impounded stays.
 void forget() {
-    std::vector<uint32_t> all = g_out;
-    all.insert(all.end(), g_stored.begin(), g_stored.end()), all.insert(all.end(), g_impounded.begin(), g_impounded.end());
     AcquireSRWLockExclusive(&g_lock);
-    std::vector<uint32_t> left = fr::present(g_favs, all);
+    std::vector<uint32_t> left = fr::present(g_favs, g_registered);
     if (left != g_favs) g_favs.swap(left), g_changed = true;
     ReleaseSRWLockExclusive(&g_lock);
 }
@@ -179,25 +173,25 @@ void lineFor(uint32_t car) {
 
 // The page's rows as they come: the first one arranges the stored cars, and a favourite's row gets its star.
 void pageRow(uint64_t field, uint64_t array, uint32_t n) {
+    std::vector<uint32_t> f = favs();
     for (uint32_t i = 0; i < n; i++) {
         const uint64_t row = rd<uint64_t>(rd<uint64_t>(array + 0x28 + 8ull * i) + 8);
         if (!inScript(row)) continue;
         const uint32_t number = rd<uint32_t>(row + 8), icon = rd<uint32_t>(row + 0x18);
         const bool empty = isEmpty(row);
-        if (number >= 1000 || (!empty && !isKind(icon))) continue;  // another app's, or done before
+        if (number >= 1000 || (!empty && !isKind(icon))) continue;  // another app's, or one that has a picture already
         if (!number && n == 1) {                                     // the first row of a page
             uint64_t lists[3] = {};
-            g_empty.clear(), g_car = g_lineOf = 0, g_moved = false;
+            g_empty.clear(), g_car = 0, g_focus = g_focusAt = ~0u;  // the page says anew which row has the focus
             g_found = find(field, lists);
-            SEEN("page %llX: lists %s, out %zu stored %zu impounded %zu, first stored %08X", field, g_found ? "found" : "NOT found", g_out.size(), g_stored.size(), g_impounded.size(), g_stored.empty() ? 0 : g_stored[0]);
             if (g_found) {
-                forget();
-                arrange(lists[1], favs());
+                forget(), f = favs();
+                arrange(lists[1], f);
             }
         }
         if (empty && std::find(g_empty.begin(), g_empty.end(), number) == g_empty.end()) g_empty.push_back(number);
         if (empty) continue;
-        if (const uint32_t car = storedAt(number)) star(row, fr::has(favs(), car));
+        if (const uint32_t car = storedAt(number)) star(row, fr::has(f, car));
     }
 }
 
@@ -218,14 +212,6 @@ int ourLine(uint64_t list, uint64_t array, uint32_t n) {
     g_line[1] = reinterpret_cast<uint64_t>(g_line + 3);
     lineFor(g_car);
     const uint64_t mine = reinterpret_cast<uint64_t>(g_line);
-    SEEN("our line for car %08X, behind %u lines", g_car, n);
-#ifdef VG_TEST_FAVS
-    for (uint32_t i = 0; i < n; i++) {
-        uint64_t w[10] = {};
-        copy(w, reinterpret_cast<const void*>(rows[i]), sizeof(w));
-        SEEN("line %u: %llX %llX %llX %llX %llX %llX %llX %llX %llX %llX", i, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
-    }
-#endif
     if (n == 3) {
         const uint32_t four = 4;
         if (!copy(reinterpret_cast<void*>(array + 0x28 + 24), &mine, 8) || !copy(reinterpret_cast<void*>(list + 0x10), &four, 4)) return 0;
@@ -233,7 +219,7 @@ int ourLine(uint64_t list, uint64_t array, uint32_t n) {
         const uint64_t now[3] = {boxes[2], boxes[3], mine};
         if (rd<uint32_t>(rows[1] + 0xC) != kFree || rd<uint32_t>(rows[1] + 0x14) || !copy(reinterpret_cast<void*>(array + 0x28 + 8), now, sizeof(now))) return 0;
     }
-    g_ours = 3, g_moved = n == 4, g_lineOf = g_car;
+    g_moved = n == 4, g_lineOf = g_car;
     return n == 3 ? 1 : 2;
 }
 
@@ -305,10 +291,12 @@ void store() {
         AcquireSRWLockExclusive(&g_lock);
         g_favs.swap(f), g_changed = false;
         ReleaseSRWLockExclusive(&g_lock);
-        if (present < 0) say(2, "the favourites of this save were not read: VISE was asked too late");
-        else game::logf("%zu favourites in this save", n), said = 0;
+        g_unread = present < 0;
+        if (g_unread) say(2, "the favourites of this save were not read, and none are kept in it: VISE was asked too late");
+        else if (n) game::logf("%zu favourites in this save", n), said = 0;
         return;
     }
+    if (g_unread) return;  // what the save has is not known: nothing is written over it
     AcquireSRWLockExclusive(&g_lock);
     const bool changed = g_changed;
     const std::string packed = changed ? fr::pack(g_favs) : std::string();
@@ -344,6 +332,7 @@ void keep() {
     if (!g_base || now < next) return;
     next = now + 500;
     store();
+    if (g_in && untouched()) g_in = false, since = now, game::logf("the other mod's hook of the app's rows is gone, and ours with it: going in again");
     if (g_in) return;
     if (!since) since = now;
     const bool pics = picsInstalled(), clean = untouched(), other = !clean && host::linkable(kRowAdded);
@@ -360,31 +349,29 @@ void keep() {
     game::logf("favourites in the delivery app%s", other ? " (in front of another mod's hook of its rows)" : "");
 }
 
-// Whether the lines the app last made still have ours.
+// Whether the lines the app last made still have ours: it lies where it was put, in whatever array the field's list has now (the game
+// takes another one when a row is added). Read anew each time, and nothing but our own line has that address.
 bool lineThere() {
     const uint64_t list = rd<uint64_t>(g_linesField), array = rd<uint64_t>(list + 8);
-    return g_line && inScript(list) && inScript(array) && rd<uint32_t>(list + 0x10) == 4 && rd<uint64_t>(array + 0x28 + 8ull * g_ours) == reinterpret_cast<uint64_t>(g_line);
+    return g_line && g_linesField && list && array && rd<uint32_t>(list + 0x10) == 4 && rd<uint64_t>(array + 0x28 + 8ull * kOurs) == reinterpret_cast<uint64_t>(g_line);
 }
 
 // The screen says which row has the focus (its place in its section, then its number on the page), and which was pressed (its place in its
 // section only, the same for all three sections): so the row that had the focus last tells which car's lines open.
-// Once our line is among a car's lines, a press on it never reaches the app, whatever else happened in between (the app would take it for
-// another line): only the next car's lines, or a new page, end that.
+// While our line lies among the lines the app made last, a press on it never reaches the app, whatever else happened in between (the app
+// would take it for another line): that is judged by the lines themselves, not by what was heard since.
 bool message(uint32_t* out) {
     uint32_t m[3];
     if (!g_in || !copy(m, out, sizeof(m))) return false;
-    SEEN("message %08X %08X %08X, focus %u, car %08X, line of %08X%s", m[0], m[1], m[2], g_focus, g_car, g_lineOf, g_moved ? " (moved)" : "");
     if (m[0] == kFocus && m[2] < 1000) g_focus = m[2], g_focusAt = m[1];
     if (m[0] != kSelected) return false;
     if (m[2] == kPageRows) {  // a car's lines open
-        g_lineOf = 0, g_moved = false;
         g_car = m[1] == g_focusAt ? storedAt(g_focus) : 0;
         if (g_car && (m[1] >= g_stored.size() || g_stored[m[1]] != g_car)) g_car = 0;  // not the row we think it is
         return false;
     }
-    if (m[2] != kLines || !g_lineOf) return false;
-    if (!lineThere()) return g_lineOf = 0, g_moved = false, false;  // the app has made other lines since
-    if (m[1] != g_ours) {
+    if (m[2] != kLines || !lineThere()) return false;
+    if (m[1] != kOurs) {
         const uint32_t to = m[1] + 1;
         if (g_moved && (m[1] == 1 || m[1] == 2)) copy(out + 1, &to, 4);  // the app has them one further down
         return false;

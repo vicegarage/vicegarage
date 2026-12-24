@@ -33,9 +33,9 @@ Text* hkFind(uint32_t tables, void* list, uint32_t key) {
         g_ours[lots::kLots].functions = g_plain;
         return &g_ours[lots::kLots];
     }
-    if (const char* words = favourites::words(key); words && g_plain) {
+    if ((key == favourites::kAddText || key == favourites::kRemoveText) && g_plain) {
         Text& line = g_ours[lots::kLots + 1 + (key == favourites::kRemoveText)];
-        line.functions = g_plain, line.words = words;
+        line.functions = g_plain;
         return &line;
     }
     if (t) {
@@ -62,7 +62,7 @@ const char* add(uint8_t* gameBase) {
     g_ours = reinterpret_cast<Text*>(m);
     for (int i = 0; i < kTexts; i++) {
         char* words = reinterpret_cast<char*>(m + kTexts * sizeof(Text) + i * kRoom);
-        strcpy_s(words, kRoom, i < lots::kLots ? lots::kAll[i].name : i == lots::kLots ? "Set Priority" : "");
+        strcpy_s(words, kRoom, i < lots::kLots ? lots::kAll[i].name : i == lots::kLots ? "Set Priority" : favourites::words(i == lots::kLots + 1 ? favourites::kAddText : favourites::kRemoveText));
         g_ours[i].words = words;
     }
     return host::hook(kFind, reinterpret_cast<void*>(&hkFind), reinterpret_cast<void**>(&o_find));
