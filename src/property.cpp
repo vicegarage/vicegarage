@@ -1388,11 +1388,9 @@ void script() {
         for (int g = 0; g < kLots; g++) {
             g_keep[g] = !playing || g_owned[g];
         }
-        for (int g = 0; g < kLots; g++)
-            menu::set(g, !sure ? menu::State::unknown : g_owned[g] ? menu::State::owned : lots::onSale(g, home) ? menu::State::forSale : menu::State::notYet);
         if (!playing) continue;
         for (int g = 0; g < kLots; g++)
-            if (menu::wanted(g)) {  // for free, from the menu
+            if (sure && menu::wanted(g)) {  // for free, by the ini; sure: what is owned in this save is known
                 const Can can = g_owned[g] ? Can::no : canGive();
                 if (can == Can::soon) break;  // it stays wanted
                 if (can == Can::yes) giveLot(g);

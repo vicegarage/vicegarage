@@ -11,7 +11,7 @@
 namespace lots {
 
 Settings defaults() {
-    Settings s{kHighestFirst, {}, 0, 0};
+    Settings s{kHighestFirst, {}, 0, 0, 0};
     for (int i = 0; i < kLots; i++) s.dollars[i] = kAll[i].dollars;
     return s;
 }
@@ -36,6 +36,15 @@ Settings read(const std::string& text) {
             if (seen == (1 << kLots) - 1) s.order = o;
         } else if (sscanf_s(line.c_str(), " price home %d = %lld", &home, &dollars) == 2 && home >= 2 && home < 2 + kLots && dollars >= 0 && dollars <= kMostDollars) {
             s.dollars[home - 2] = static_cast<uint32_t>(dollars);
+        } else if (char free[32]; sscanf_s(line.c_str(), " get for free = %31[^\r\n]", free, static_cast<unsigned>(sizeof(free))) == 1) {
+            uint32_t give = 0;  // "all", "none", or homes: 2, 5
+            bool sense = true;
+            if (!strncmp(free, "all", 3)) give = (1u << kLots) - 1;
+            else if (strncmp(free, "none", 4))
+                for (const char* c = free; *c; c++)
+                    if (*c >= '2' && *c < '2' + kLots) give |= 1u << (*c - '2');
+                    else if (*c != ' ' && *c != ',') sense = false;
+            if (sense) s.give = give;
         } else if (char way[8]; sscanf_s(line.c_str(), " cars = nose %7s", way, static_cast<unsigned>(sizeof(way))) == 1) {
             if (!strcmp(way, "in") || !strcmp(way, "out")) s.noseIn = way[0] == 'i';
         } else if (char goes[16]; sscanf_s(line.c_str(), " cars go to = %15[^\r\n]", goes, static_cast<unsigned>(sizeof(goes))) == 1) {
@@ -45,11 +54,21 @@ Settings read(const std::string& text) {
     return s;
 }
 
+bool isFree(const Settings& s, int lot) { return lot >= 0 && lot < kLots && ((s.give >> lot & 1) || !s.dollars[lot]); }
+
 std::string write(const Settings& s) {
-    char b[400];
-    int n = snprintf(b, sizeof(b), "; ViceGarage. The lots by the home they come with, 2 to 5.\r\npriority = %d, %d, %d, %d\r\n", s.order.lot[0] + 2, s.order.lot[1] + 2,
-                     s.order.lot[2] + 2, s.order.lot[3] + 2);
+    char b[900];
+    int n = snprintf(b, sizeof(b), "; ViceGarage. The lots by the home they come with, 2 to 5. Change this file with the game closed.\r\npriority = %d, %d, %d, %d\r\n", s.order.lot[0] + 2,
+                     s.order.lot[1] + 2, s.order.lot[2] + 2, s.order.lot[3] + 2);
+    n += snprintf(b + n, sizeof(b) - n, "; What each lot costs in the realty app, up to %u. 0: yours for free.\r\n", kMostDollars);
     for (int i = 0; i < kLots; i++) n += snprintf(b + n, sizeof(b) - n, "price home %d = %u\r\n", i + 2, s.dollars[i]);
+    n += snprintf(b + n, sizeof(b) - n, "; Lots that are yours without buying, in every save you play: none, all, or homes as in 2, 5.\r\nget for free = ");
+    if (!s.give) n += snprintf(b + n, sizeof(b) - n, "none");
+    else if (s.give == (1u << kLots) - 1) n += snprintf(b + n, sizeof(b) - n, "all");
+    else
+        for (int i = 0, any = 0; i < kLots; i++)
+            if (s.give >> i & 1) n += snprintf(b + n, sizeof(b) - n, "%s%d", any++ ? ", " : "", i + 2);
+    n += snprintf(b + n, sizeof(b) - n, "\r\n");
     n += snprintf(b + n, sizeof(b) - n, "cars = nose %s\r\n", s.noseIn ? "in" : "out");
     snprintf(b + n, sizeof(b) - n, "cars go to = %s\r\n", s.nearest ? "nearest garage" : "lots first");
     return b;
@@ -75,13 +94,18 @@ void load(void* module) {
     g_folder = folder;
     g_file = folder + L"\\ViceGarage.ini";
     FILE* f = nullptr;
-    if (_wfopen_s(&f, g_file.c_str(), L"rb") || !f) return;
+    if (_wfopen_s(&f, g_file.c_str(), L"rb") || !f) {
+        g_changed = GetFileAttributesW(g_file.c_str()) == INVALID_FILE_ATTRIBUTES;  // none yet: written with the defaults, so there is something to change
+        return;
+    }
     char b[4096];
     const size_t n = fread(b, 1, sizeof(b), f);
     fclose(f);
-    const lots::Settings s = lots::read(std::string(b, n));
+    const std::string text(b, n);
+    const lots::Settings s = lots::read(text);
     AcquireSRWLockExclusive(&g_lock);
     g_now = s;
+    g_changed = text.find("get for free") == std::string::npos;  // a file from before that line: it gets it
     ReleaseSRWLockExclusive(&g_lock);
 }
 
