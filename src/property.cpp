@@ -19,6 +19,7 @@
 #include "lots.h"
 #include "names.h"
 #include "family.h"
+#include "favourites.h"
 #include "menu.h"
 #include "pictures.h"
 #include "property_rules.h"
@@ -863,6 +864,7 @@ bool hook() {
     if (const char* why = icons::answer(g_base)) game::logf("the app's buttons don't work for the lots: %s", why);
     else if (const char* no = icons::onMap(g_base)) game::logf("the map can't go to the lots: %s", no);
     if (const char* why = realty::add(g_base, isOwned, makeFirst)) game::logf("the realty app has no Set Priority: %s", why);
+    else favourites::add(g_base);  // its line's press comes through the same hook
     return true;
 }
 
@@ -1163,6 +1165,19 @@ int storedCars(uint32_t item) {
     }
     return n;
 }
+}  // namespace
+int carKeys(uint32_t* keys, int room) {
+    uint8_t *pool = nullptr, *records = nullptr, *marks = nullptr;
+    uint32_t count = 0, inUse = 0;
+    if (!g_base || !copy(&pool, g_base + kCarRoom, 8) || !pool || !copy(&records, pool, 8) || !copy(&count, pool + 0xC, 4) || !copy(&marks, pool + 0x28, 8) || !copy(&inUse, pool + 0x30, 4) || count > 1000) return 0;
+    int n = 0;
+    for (uint32_t i = 0; i < count && n < room; i++) {
+        uint32_t mark = 0, key = 0;
+        if (copy(&mark, marks + size_t(i) * 4, 4) && (mark & inUse) == inUse && copy(&key, records + size_t(i) * 0x88 + 0x68, 4) && key) keys[n++] = key;
+    }
+    return n;
+}
+namespace {
 // A garage of the game's by its row in the places table: +0 its id, +8 its property, +0x58 its points, 0x40 bytes each: +0x10 where, +0x24 the
 // kind, one of them a stored car's space. metres: to the nearest of those.
 struct Garage { uint32_t item = 0; float metres = 1e9f; };
@@ -1350,6 +1365,7 @@ void script() {
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
     for (;; host::wait(0)) {
         family::keep();
+        favourites::keep();
         if (loads != g_loads) {
             loads = g_loads;
             had = -1, homeWas = 0;

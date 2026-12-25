@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstring>
 
+#include "favourites.h"
 #include "game.h"
 #include "host.h"
 #include "lots.h"
@@ -101,7 +102,7 @@ bool hkMessage(uint32_t channel, uint32_t* out) {
     if (channel == kPhone && g_fresh.exchange(false)) showPictures();
     const bool r = o_message(channel, out);
     uint32_t m[3];
-    if (!r || channel != kPhone || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected) return r;
+    if (!r || channel != kPhone || favourites::message(out) || !rows::copy(m, out, sizeof(m)) || m[0] != kSelected) return r;
     const bool second = m[2] == kProperties && expected >= 0 && expected == static_cast<int>(m[1]);
     expected = -1;
     if (m[2] != kProperties && m[2] != kBuyLine) return r;
@@ -144,6 +145,9 @@ const char* add(uint8_t* gameBase, bool (*owned)(int), void (*first)(int)) {
 }
 
 bool priorityLine() { return g_open >= 0; }
+void changed(uint8_t* field) {
+    if (o_field) o_field(field);
+}
 void pictureChanged() { g_fresh = true; }
 
 }  // namespace realty
