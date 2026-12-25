@@ -9,6 +9,8 @@ system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins
 - They are real places you can visit, and your cars stand there. Both characters share them.
 - Their spaces count when you register a car, just like any other garage.
 - Cars you keep there are saved by the game and can be ordered from the game's own car delivery app.
+- **Favorites:** mark the cars you drive most, and they come first in the delivery app, with a star.
+- **Move your cars** between garages from your phone, back them up to a file and restore them.
 
 ## The lots
 
@@ -37,17 +39,41 @@ The lots are on the map too. Move the cursor over one to see its price, or the c
 
 <p align="center"><img src="images/lots-on-the-map.jpg" width="800" alt="The map with all four lots in the list"></p>
 
+## Favorites in the delivery app
+
+Open a stored car in the game's car delivery app and choose **Add to Favorites**. Your favorites come first among the stored
+cars, each with a star, so the cars you drive most are at the top however many you own. **Remove from Favorites** takes the
+star off again. Favorites are kept in your save. A car moves up or down the next time you open the app.
+
+<p align="center"><img src="images/favorites.jpg" width="800" alt="The car delivery app: Add to Favorites in a car's menu, and two favorite cars with a star at the top of the stored cars"></p>
+
 ## The ViceGarage app
 
 Your phone has a **ViceGarage** app, shared by the mods of the suite, one tab each. It is drawn on the phone itself, like the
-game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. On the Garage tab:
+game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. The Garage tab has what you change while you play:
 
-- Each lot with its spaces and its price. Select one for its own page: the price, from $0 to $10,000,000, as a slider.
-- Get a lot for free on its page, if you don't want to pay, or get all of them at once. The app asks first.
 - Which way your cars are parked: nose out or nose in.
 - Where the cars you put away go: your lots first, or the nearest garage with room, yours or the game's.
 
-<p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: the lots with their prices, parking direction and where cars go"></p>
+<p align="center"><img src="images/app.jpg" width="800" alt="The ViceGarage app on the phone: the Garage tab with its two switches, and the Cars tab with every garage"></p>
+
+### Prices and free lots: ViceGarage.ini
+
+What a lot costs, and which lots are yours without buying, is set in `ViceGarage.ini`, next to the mod. The mod writes the
+file the first time it runs. Change it with the game closed.
+
+```
+; What each lot costs in the realty app, up to 10000000. 0: yours for free.
+price home 2 = 7500
+price home 3 = 85000
+price home 4 = 350000
+price home 5 = 1000000
+; Lots that are yours without buying, in every save you play: none, all, or homes as in 2, 5.
+get for free = none
+```
+
+Up to 0.4.5 these were in the app. The prices you had set there are kept. A lot you got for free in a save stays yours in
+that save.
 
 ### The Cars tab: move cars, back them up, restore them
 
@@ -60,6 +86,8 @@ game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. On th
 - To restore, you need every garage the cars in the file were in. The app names the ones you don't have.
 
 Boats, and a car that the story keeps in its place, can't be moved and aren't in the file. Neither is a name you gave a car.
+
+<p align="center"><img src="images/cars-tab.jpg" width="800" alt="The Cars tab: the garages, the cars in Pegassi Tower by space, and where to move one"></p>
 
 The app needs the menu kit that VISE's installer puts in its `scripts` folder (see below). Without it, the lots work as always and
 the app tells you what is missing.
