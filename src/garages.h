@@ -1,0 +1,17 @@
+// The player's garages, ours and the game's, and the cars in them: reading them, and putting a car somewhere else. Script only.
+#pragma once
+#include <cstdint>
+
+#include "car_file.h"
+#include "garage_rules.h"
+
+namespace garages {
+
+// False when the game has none of it yet, as while a save loads.
+bool read(uint8_t* gameBase, View& out);
+// These take some frames, and need records::ask() to have said yes. False: the game refused, and nothing has changed.
+bool carry(uint8_t* gameBase, const Step&);
+// A car of the file, given to the player for nothing.
+bool bring(uint8_t* gameBase, const Car&, const car_file::Look&, Spot to);
+
+}  // namespace garages

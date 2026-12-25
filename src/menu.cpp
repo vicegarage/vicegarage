@@ -38,7 +38,7 @@ void press(int32_t row, int32_t key) {
     settings::set(s);
 }
 
-family::Section g_section{sizeof(family::Section), 0, "ViceGarage", "", rows, press};
+family::Section g_section{sizeof(family::Section), -2, "ViceGarage", "", rows, press};
 
 }  // namespace
 

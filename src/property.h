@@ -15,4 +15,6 @@ void script();     // puts the lots on sale as the player gets to the homes, and
 bool owned(int lot);
 // The keys of the registered cars, as the game's pool has them now. How many; never more than room.
 int carKeys(uint32_t* keys, int room);
+// Script only. Cars came to that garage, ours or the game's, or left it, by way of the app: if the player is near, it is filled anew.
+void carsChanged(uint32_t property);
 }  // namespace property

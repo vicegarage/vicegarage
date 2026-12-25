@@ -107,6 +107,32 @@ const char* addTo(Table& t) {
     return nullptr;
 }
 
+uint32_t* priceOf(uint32_t item) {
+    const Table& t = g_tables[0];
+    uint8_t *h = nullptr, *list = nullptr;
+    uint16_t n = 0;
+    if (!g_base || !copy(&h, g_base + t.global, 8) || !h || !copy(&list, h + t.rows, 8) || !copy(&n, h + t.count, 2) || !list || !n) return nullptr;
+    int from = 0, to = n;  // in the order of the items
+    while (from < to) {
+        const int mid = (from + to) / 2;
+        uint8_t row[0x28];
+        if (!copy(row, list + size_t(mid) * t.stride, sizeof(row))) return nullptr;
+        const uint32_t key = at<uint32_t>(row);
+        if (key == item) {  // a vehicle's row has several entries of 0x30, one of them for buying
+            for (int i = 0; i < at<uint16_t>(row + 0x20) && i < 8; i++) {
+                uint8_t e[0x20];
+                uint32_t cost[2];
+                if (copy(e, at<uint8_t*>(row + 0x18) + size_t(i) * 0x30, sizeof(e)) && at<uint32_t>(e) == kBuy && at<uint16_t>(e + 0x18) == 1 && copy(cost, at<void*>(e + 0x10), 8) && cost[0] == kCash)
+                    return at<uint32_t*>(e + 0x10) + 1;
+            }
+            return nullptr;
+        }
+        if (key < item) from = mid + 1;
+        else to = mid;
+    }
+    return nullptr;
+}
+
 uint8_t* flagOf(uint32_t item) {  // open addressing, the next one when taken
     uint8_t *o = nullptr, *list = nullptr, *flag = nullptr;
     uint32_t room = 0, key = 0;
@@ -140,6 +166,15 @@ bool setPrice(int lot, uint32_t dollars) {
     if (*g_dollars[lot] == dollars) return true;
     InterlockedExchange(reinterpret_cast<volatile LONG*>(g_dollars[lot]), static_cast<LONG>(dollars));
     return true;
+}
+
+bool price(uint32_t item, uint32_t& dollars) {
+    const uint32_t* p = priceOf(item);
+    return p && copy(&dollars, p, 4);
+}
+bool setPriceOf(uint32_t item, uint32_t dollars) {
+    uint32_t* p = priceOf(item);
+    return p && copy(p, &dollars, 4);
 }
 
 int unlocked(int lot) {

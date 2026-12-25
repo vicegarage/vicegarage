@@ -18,7 +18,10 @@ add_library(ViceGarage SHARED
   src/main.cpp src/entry.cpp src/host.cpp
   src/property.cpp src/property_rules.cpp src/listing.cpp src/names.cpp src/icons.cpp src/realty.cpp src/pictures.cpp src/pictures.rc src/paint.cpp src/settings.cpp src/lot_rules.cpp
   src/menu.cpp src/family.cpp src/app.rc
-  src/bays.cpp src/backup.cpp src/favourites_rules.cpp src/favourites.cpp)
+   src/favourites_rules.cpp src/favourites.cpp
+  src/cars.cpp src/car_pages.cpp src/car_file.cpp src/garage_rules.cpp src/garages.cpp src/looks.cpp
+  src/owned.cpp src/records.cpp src/deal.cpp
+  src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src
   external/vise/include)

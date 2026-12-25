@@ -45,14 +45,28 @@ struct Out {
 };
 
 // {"v":1,"mod":"ViceGarage","version":"0.3.3","order":0,"rows":[{"label":..,"state":..,"value":..,"note":..,"select":..,"ask":..,
-// "change":true,"slider":true,"place":4}]}. Its length, or 0 when it doesn't fit in cap.
+// "change":true,"slider":true,"place":4}]}. With pages also "pages":true,"page":7,"focus":3,"title":..,"said":.., and "open":true for a row that
+// leads to another; there what is empty is left out. Its length, or 0 when it doesn't fit in cap.
 inline size_t sectionJson(const Section& s, const Row* rows, int32_t count, char* out, size_t cap) {
     Out o{out, cap};
     o.raw("{\"v\":"), o.num(kVersion), o.raw(","), o.field("mod", s.name), o.raw(","), o.field("version", s.version);
-    o.raw(",\"order\":"), o.num(s.order), o.raw(",\"rows\":[");
+    o.raw(",\"order\":"), o.num(s.order);
+    if (s.pages) {
+        o.raw(",\"pages\":true,\"page\":"), o.num(s.page), o.raw(",\"focus\":"), o.num(s.focus), o.raw(","), o.field("title", s.title), o.raw(","), o.field("said", s.said);
+    }
+    o.raw(",\"rows\":[");
     for (int32_t i = 0; i < count; i++) {
         const Row& r = rows[i];
         o.raw(i ? ",{" : "{");
+        if (s.pages) {
+            const auto some = [&](const char* name, const char* value) {
+                if (*value) o.raw(","), o.field(name, value);
+            };
+            o.field("label", r.label), some("state", r.state), some("value", r.value), some("note", r.note);
+            if (r.does & kCanSelect) some("select", r.select), some("ask", r.ask);
+            o.raw(r.does & kOpens ? ",\"open\":true}" : "}");
+            continue;
+        }
         o.field("label", r.label), o.raw(","), o.field("state", r.state), o.raw(","), o.field("value", r.value), o.raw(",");
         o.field("note", r.note), o.raw(",");
         o.field("select", r.does & kCanSelect ? r.select : ""), o.raw(","), o.field("ask", r.does & kCanSelect ? r.ask : "");
@@ -103,14 +117,14 @@ struct Press {
     char mod[32];
     int32_t row, key;
 };
-// {"v":1,"mod":"ViceGarage","row":3,"key":"right"} (row may come as 3.0: Luau's numbers are doubles). key: left, right or enter.
+// {"v":1,"mod":"ViceGarage","row":3,"key":"right"} (row may come as 3.0: Luau's numbers are doubles). key: left, right or enter; back and open for a section with pages.
 inline bool readPress(const char* json, size_t len, Press& p) {
     char key[16];
     if (!readMod(json, len, p.mod) || !text(json, len, "key", key)) return false;
     const char* at = find(json, len, "row", false);
     if (!at || *at < '0' || *at > '9') return false;
     p.row = static_cast<int32_t>(strtol(at, nullptr, 10));
-    p.key = !strcmp(key, "left") ? kLeft : !strcmp(key, "right") ? kRight : !strcmp(key, "enter") ? kSelect : kNone;
+    p.key = !strcmp(key, "left") ? kLeft : !strcmp(key, "right") ? kRight : !strcmp(key, "enter") ? kSelect : !strcmp(key, "back") ? kBack : !strcmp(key, "open") ? kOpen : kNone;
     return p.key != kNone;
 }
 

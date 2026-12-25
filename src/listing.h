@@ -11,6 +11,10 @@ constexpr uint32_t kLikeItem = 0x3CE76600, kLikePlace = 0x0F5C8469;
 bool add(uint8_t* gameBase);
 bool setPrice(int lot, uint32_t dollars);
 
+// What a vehicle costs, by its item. False: it has no price.
+bool price(uint32_t item, uint32_t& dollars);
+bool setPriceOf(uint32_t item, uint32_t dollars);
+
 // -1: the game doesn't know the lot (yet). 0: not for sale in this save. 1: for sale, or bought.
 int unlocked(int lot);
 void unlock(int lot);
