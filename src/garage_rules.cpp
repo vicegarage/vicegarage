@@ -19,26 +19,31 @@ int View::byNumber(uint32_t number) const {
         if (number && cars[i].number == number) return static_cast<int>(i);
     return -1;
 }
+bool View::other(Spot s) const { return std::find(others.begin(), others.end(), s) != others.end(); }
+bool View::usable(Spot s) const {
+    const Garage* g = garage(s.garage);
+    return g && s.space >= 0 && s.space < g->spaces && !other(s);
+}
 int View::taken(uint32_t garage) const {
-    return static_cast<int>(std::count_if(cars.begin(), cars.end(), [&](const Car& c) { return c.garage == garage && c.space >= 0; }));
+    return static_cast<int>(std::count_if(cars.begin(), cars.end(), [&](const Car& c) { return c.garage == garage && c.space >= 0; }) +
+                            std::count_if(others.begin(), others.end(), [&](const Spot& s) { return s.garage == garage && carAt(s.garage, s.space) < 0; }));
 }
 int View::firstFree(uint32_t garage) const {
     const Garage* g = this->garage(garage);
     for (int s = 0; g && s < g->spaces; s++)
-        if (carAt(garage, s) < 0) return s;
+        if (usable({garage, s}) && carAt(garage, s) < 0) return s;
     return -1;
 }
 
 std::vector<Step> move(const View& v, uint32_t number, Spot to) {
     const int i = v.byNumber(number);
-    const Garage* g = v.garage(to.garage);
-    if (i < 0 || !g || to.space < 0 || to.space >= g->spaces) return {};
+    if (i < 0 || !v.usable(to)) return {};
     const Car& c = v.cars[i];
     const Spot from{c.garage, c.space};
     if ((!from && !c.loose) || c.story || from == to) return {};
     const int other = v.carAt(to.garage, to.space);
     if (other < 0) return {{number, to}};
-    if (!from || v.cars[other].story || !v.cars[other].number) return {};
+    if (!v.usable(from) || v.cars[other].story || !v.cars[other].number) return {};
     Spot by;
     for (const Garage& free : v.garages)
         if (const int s = by ? -1 : v.firstFree(free.item); s >= 0) by = {free.item, s};
@@ -50,8 +55,7 @@ Restore restore(const View& save, const View& file) {
     std::vector<uint32_t> asked, numbers;
     std::vector<Spot> used;
     const auto free = [&](Spot s) {
-        const Garage* g = save.garage(s.garage);
-        return g && s.space >= 0 && s.space < g->spaces && save.carAt(s.garage, s.space) < 0 && std::find(used.begin(), used.end(), s) == used.end();
+        return save.usable(s) && save.carAt(s.garage, s.space) < 0 && std::find(used.begin(), used.end(), s) == used.end();
     };
     std::vector<int> homeless;
     for (size_t i = 0; i < file.cars.size(); i++) {

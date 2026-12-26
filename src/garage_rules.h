@@ -20,22 +20,25 @@ struct Garage {
     int spaces = 0;
     std::string name;
 };
-struct View {  // the garages the player owns, in the order they are shown
-    std::vector<Garage> garages;
-    std::vector<Car> cars;
-    const Garage* garage(uint32_t item) const;
-    int carAt(uint32_t garage, int space) const;  // -1: none
-    int byNumber(uint32_t number) const;
-    int taken(uint32_t garage) const;
-    int firstFree(uint32_t garage) const;  // -1: full
-};
-
 struct Spot {
     uint32_t garage = 0;
     int space = -1;
     explicit operator bool() const { return garage && space >= 0; }
     bool operator==(const Spot& o) const { return garage == o.garage && space == o.space; }
 };
+struct View {  // the garages the player owns, in the order they are shown
+    std::vector<Garage> garages;
+    std::vector<Car> cars;
+    std::vector<Spot> others;  // where a vehicle stands that carAt does not find: one that is held elsewhere than in the garage, for instance
+    const Garage* garage(uint32_t item) const;
+    int carAt(uint32_t garage, int space) const;  // -1: none
+    int byNumber(uint32_t number) const;
+    bool usable(Spot) const;  // it is there and none of the others stands there. One of the cars may
+    bool other(Spot) const;
+    int taken(uint32_t garage) const;
+    int firstFree(uint32_t garage) const;  // -1: full
+};
+
 // One step: that car into that space. No spot: into the game's list for cars without a garage.
 struct Step { uint32_t number = 0; Spot to; };
 // What it takes to get the car there. Empty: it can't be. One without a garage goes to an empty space only. Two cars change places by way of a free space, so that a save made meanwhile has both.

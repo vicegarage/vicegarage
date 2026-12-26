@@ -1,6 +1,7 @@
 // The vehicles the player has registered, read from the game's own inventories. Reading only: from any of the game's script threads.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 namespace owned {
 
@@ -26,6 +27,12 @@ struct List {
 };
 // False when the inventories are not there, as while a save loads.
 bool read(uint8_t* gameBase, List& out);
+
+// Where each registered vehicle is by its own record, whatever holds it. More than read() finds: a car can hang on something that is no garage
+// while its record names a garage and a space, and the game puts it out there.
+struct Parked { uint32_t number, garage, slot; };
+// False when a part of it can't be read: then nothing is known to be free.
+bool parked(uint8_t* gameBase, std::vector<Parked>& out);
 
 // The item that holds a garage's slots, for the player's own property. Its id: where a vehicle is moved to.
 struct Holder { uint32_t idLo = 0, idHi = 0, taken[256] = {}; int count = 0; };

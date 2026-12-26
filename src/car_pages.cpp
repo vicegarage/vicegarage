@@ -116,7 +116,8 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
     for (int i = 0; g && i < g->spaces && n < room; i++) {
         Row& r = blank(out[n++]);
         const int c = v.carAt(g->item, i);
-        put(r.label, "%d  %s", i + 1, c < 0 ? "Empty" : v.cars[c].name.c_str());
+        const char* none = v.usable({g->item, i}) ? "Empty" : v.other({g->item, i}) ? "Taken" : "Not available";
+        put(r.label, "%d  %s", i + 1, c < 0 ? none : v.cars[c].name.c_str());
         if (c >= 0) put(r.value, "%s", v.cars[c].plate.c_str());
         if (c >= 0 && v.cars[c].story) {
             put(r.value, "Stays"), put(r.note, "The story keeps this car here.");
@@ -125,7 +126,7 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
             put(r.select, "open");
         } else if (to && c == mine && c >= 0) {
             put(r.value, "Here now");
-        } else if (to && mine >= 0 && !(c >= 0 && v.cars[mine].loose)) {
+        } else if (to && !garages::move(v, number_, {g->item, i}).empty()) {
             r.does = family::kCanSelect;
             put(r.select, c < 0 ? "move it here" : "swap them");
             const Car& m = v.cars[mine];

@@ -116,13 +116,19 @@ void garagesOf(uint8_t* base, View& out) {
 }
 
 void write(uint8_t* item, int at, uint32_t v) { rows::copy(item + at, &v, 4); }
+// Whether another vehicle is there by now, or that can't be told: the view is some frames old.
+bool takenMeanwhile(uint8_t* base, Spot s, uint32_t number) {
+    static std::vector<owned::Parked> all;
+    return !owned::parked(base, all) || std::any_of(all.begin(), all.end(), [&](const owned::Parked& p) { return p.garage == s.garage && p.slot == rules::spotName(s.space) && p.number != number; });
+}
 const owned::Vehicle* byNumber(uint8_t* base, uint32_t number) { return owned::read(base, g_all) ? g_all.byNumber(number) : nullptr; }
 
 }  // namespace
 
 bool read(uint8_t* base, View& out) {
     out = {};
-    if (!owned::read(base, g_all)) return false;
+    static std::vector<owned::Parked> parked;
+    if (!owned::read(base, g_all) || !owned::parked(base, parked)) return false;
     garagesOf(base, out);
     for (int i = 0; i < g_all.count; i++) {
         const owned::Vehicle& v = g_all.all[i];
@@ -138,10 +144,16 @@ bool read(uint8_t* base, View& out) {
         while (!c.plate.empty() && c.plate.back() == ' ') c.plate.pop_back();
         out.cars.push_back(std::move(c));
     }
+    for (const owned::Parked& p : parked) {
+        const Spot s{p.garage, spaceOf(p.slot)};
+        const int car = out.carAt(s.garage, s.space);
+        if (s && !out.other(s) && !(car >= 0 && out.cars[car].number == p.number)) out.others.push_back(s);
+    }
     return true;
 }
 
 bool carry(uint8_t* base, const Step& s) {
+    if (s.to && takenMeanwhile(base, s.to, s.number)) return game::logf("space %d of %08X is taken", s.to.space + 1, s.to.garage), false;
     static owned::Holder h;
     const owned::Vehicle* v = byNumber(base, s.number);
     if (!v || !(s.to ? owned::holderOf(base, s.to.garage, h) : owned::holderOf(base, owned::In::loose, h))) return false;
@@ -159,6 +171,7 @@ bool bring(uint8_t* base, const Car& c, const car_file::Look& look, Spot to) {
     uint32_t price = 0;
     const uint32_t slot = rules::spotName(to.space);
     if (!fitsSpace(base, c.key) || !listing::price(c.key, price)) return game::logf("%08X can't be restored: this game has no such car to give", c.key), false;
+    if (takenMeanwhile(base, to, c.number)) return game::logf("space %d of %08X is taken", to.space + 1, to.garage), false;
     if (!owned::holderOf(base, to.garage, h) || !owned::money(base, money)) return false;
     const uint32_t record = looks::make(base, look);  // first: a car without a look would be left over as a car that is none
     if (!record) return false;
