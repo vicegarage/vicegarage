@@ -27,8 +27,7 @@
 // A car's lines are a list of their own with room for four, of which the game uses three: Request, Set Destination, Rename. A line is a box of
 // 0x18 bytes (+8 the row) and a row of 0x20 bytes (+0xC the text). Ours is a copy of Rename's with a text of its own (names.cpp has the words).
 // A press on it reaches the app's script as "has the focus" (realty.cpp's hook of the phone's messages), so the script does nothing; the lines are
-// announced as changed, and ours shows its other words. The page behind them stays as the script built it: its lists are gone by then, so the new
-// order is seen when the app is opened the next time.
+// announced as changed, and ours shows its other words. The page behind them stays as the script built it, so live() puts it in the new order.
 namespace favourites {
 namespace {
 
@@ -57,6 +56,8 @@ bool g_unread = false;         // script only: this save's favourites could not 
 
 // The page as it was last filled: the game's scripts run one after the other, so these need no lock.
 uint64_t g_page = 0;
+uint64_t g_screen = 0;             // a field of the app's screen, once one is known: its own cars lie around it
+std::vector<uint32_t> g_natural;   // the stored cars in the app's own order
 std::vector<uint32_t> g_out, g_stored, g_impounded;  // the keys, the stored ones as arranged
 std::vector<uint32_t> g_empty;                       // the rows that say "Empty"
 std::vector<uint32_t> g_registered;                  // the keys of the registered cars when the page was made
@@ -183,7 +184,9 @@ void pageRow(uint64_t field, uint64_t array, uint32_t n) {
         if (!number && n == 1) {                                     // the first row of a page
             uint64_t lists[3] = {};
             g_empty.clear(), g_car = 0, g_focus = g_focusAt = ~0u;  // the page says anew which row has the focus
-            g_found = find(field, lists);
+            // Opened again while the phone stays up, the page's field lies far from the lists; what it points to still lies by them.
+            g_found = find(field, lists) || find(rd<uint64_t>(field), lists);
+            if (g_found) g_natural = g_stored;
             if (g_found) {
                 forget(), f = favs();
                 arrange(lists[1], f);
@@ -221,6 +224,94 @@ int ourLine(uint64_t list, uint64_t array, uint32_t n) {
     }
     g_moved = n == 4, g_lineOf = g_car;
     return n == 3 ? 1 : 2;
+}
+
+// Once the page is made the app keeps its stored cars in an array of its own, far from the lists it made the page from: a press on a row
+// orders the car at that place in it. Looked for around the screen's fields by the first car's key, and it counts only when it holds exactly
+// the stored cars in the order we know. 0: not there. Read page by page without a fault, about 1 ms, and only when the player presses our line.
+uint64_t carsNow() {
+    constexpr uint64_t kAround = 0x400000;
+    static std::vector<uint32_t> page(0x400);
+    const size_t n = g_stored.size();
+    if (!n || !g_screen) return 0;
+    for (uint64_t p = (g_screen & ~uint64_t{0xFFF}) - kAround; p < (g_screen & ~uint64_t{0xFFF}) + kAround; p += 0x1000) {
+        SIZE_T got = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(p), page.data(), 0x1000, &got) || got != 0x1000) continue;
+        for (size_t i = 1; i < 0x400; i += 2) {  // a key lies at +0x34 of an element, and elements at a multiple of 8
+            if (page[i] != g_stored[0]) continue;
+            const uint64_t array = p + 4 * i - 0x34 - 0x28;
+            const uint32_t room = rd<uint32_t>(array + 8);
+            if (rd<uint32_t>(array + 0x10) != 0x40 || room < n || room > 1000) continue;
+            bool same = true;
+            for (size_t k = 1; k < n && same; k++) same = rd<uint32_t>(array + 0x28 + 0x40ull * k + 0x34) == g_stored[k];
+            if (same) return array;
+        }
+    }
+    return 0;
+}
+
+// The stored cars of that array in another order: to[k] is the place the k-th comes from.
+bool reorder(uint64_t array, const std::vector<uint32_t>& to) {
+    std::vector<uint8_t> was(to.size() * 0x40), now(to.size() * 0x40);
+    if (!copy(was.data(), reinterpret_cast<const void*>(array + 0x28), was.size())) return false;
+    for (size_t k = 0; k < to.size(); k++) memcpy(&now[k * 0x40], &was[to[k] * size_t{0x40}], 0x40);
+    return copy(reinterpret_cast<void*>(array + 0x28), now.data(), now.size());
+}
+
+// From where each stored car comes when the favourites are first and the others follow in the app's own order. Empty: nothing to do, or not known.
+std::vector<uint32_t> wanted(const std::vector<uint32_t>& f) {
+    std::vector<uint32_t> to;
+    bool same = true;
+    for (const uint32_t i : fr::order(g_natural, f)) {
+        const auto at = std::find(g_stored.begin(), g_stored.end(), g_natural[i]);
+        if (at == g_stored.end()) return {};
+        same = same && static_cast<size_t>(at - g_stored.begin()) == to.size();
+        to.push_back(static_cast<uint32_t>(at - g_stored.begin()));
+    }
+    return same || to.size() != g_stored.size() ? std::vector<uint32_t>() : to;
+}
+
+// The page that is on the screen, in the new order: a press on our line changes the favourites while the page behind the lines stays as the app
+// built it. The screen keeps each section's rows in a field of its own, a little before the field of the lines: the one whose rows are our
+// stored cars, one for one, is the section. A row keeps its place and its number and shows another car (what it shows lies from +0x10 to its
+// end at +0x38), each changed part announced by itself: announcing the section anew leaves rows that can no longer be pressed (seen 2026-12-26).
+// The app's own cars change places the same way, so a press orders the car the row shows. Without them nothing is changed.
+void live() {
+    constexpr size_t kShown = 0x28;
+    const size_t n = g_stored.size();
+    const std::vector<uint32_t> f = favs();
+    if (!g_found || !g_linesField || !n) return;
+    std::vector<uint64_t> rows(n);
+    bool section = false;
+    for (uint64_t at = g_linesField - 0x200; at < g_linesField && !section; at += 8) {
+        const uint64_t list = rd<uint64_t>(at), array = rd<uint64_t>(list + 8);
+        if (!inScript(list) || !inScript(array) || rd<uint32_t>(list + 0x10) != n || rd<uint32_t>(array + 8) < n || rd<uint32_t>(array + 0x10) != 8) continue;
+        section = true;
+        for (size_t i = 0; i < n && section; i++) {
+            rows[i] = rd<uint64_t>(rd<uint64_t>(array + 0x28 + 8ull * i) + 8);
+            section = inScript(rows[i]) && storedAt(rd<uint32_t>(rows[i] + 8)) == g_stored[i];
+        }
+    }
+    if (!section) return;
+    g_screen = g_linesField;
+    const std::vector<uint32_t> to = wanted(f);
+    std::vector<uint8_t> was(n * kShown);
+    for (size_t k = 0; k < n; k++)
+        if (!copy(&was[k * kShown], reinterpret_cast<const void*>(rows[k] + 0x10), kShown)) return;
+    if (!to.empty()) {
+        const uint64_t cars = carsNow();
+        if (!cars || !reorder(cars, to)) return;
+        std::vector<uint32_t> keys(n);
+        for (size_t k = 0; k < n; k++) keys[k] = g_stored[to[k]], copy(reinterpret_cast<void*>(rows[k] + 0x10), &was[to[k] * kShown], kShown);
+        g_stored = keys;
+    }
+    for (size_t k = 0; k < n; k++) {
+        star(rows[k], fr::has(f, g_stored[k]));
+        uint8_t now[kShown];
+        if (!copy(now, reinterpret_cast<const void*>(rows[k] + 0x10), kShown)) continue;
+        for (size_t at = 0; at < kShown; at += 8)
+            if (memcmp(now + at, &was[k * kShown + at], 8)) realty::changed(reinterpret_cast<uint8_t*>(rows[k] + 0x10 + at));
+    }
 }
 
 void hkRow(uint64_t field, int index) {
@@ -380,6 +471,7 @@ bool message(uint32_t* out) {
     fr::toggle(g_favs, g_lineOf), g_changed = true;
     ReleaseSRWLockExclusive(&g_lock);
     lineFor(g_lineOf);
+    live();
     realty::changed(reinterpret_cast<uint8_t*>(g_linesField));  // the lines are shown anew, ours with its other words
     return copy(out, &kFocus, 4);
 }
