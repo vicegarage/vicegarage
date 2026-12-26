@@ -1065,6 +1065,14 @@ bool giveLot(int g) {
     return ok;
 }
 
+void where(uint64_t player, uint64_t half, float& x, float& y) {
+    uint64_t z = 0;
+    const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
+    float p[2];
+    memcpy(p, &xy, sizeof(p));
+    x = p[0], y = p[1];
+}
+
 // The game puts the stored cars out frozen, and lets them go when it hears that the player came into the garage itself. The tower
 // has no such area, so we say it when the player gets into a frozen car there. And that they left again as soon as the car is
 // free: until then the game makes the player drive slowly, as in its own garages.
@@ -1074,11 +1082,18 @@ bool inFrozenCar() {
     const uint64_t car = call(0xE5D157829F6B52FEull, {player, half, 0}, &carHalf);      // GET_VEHICLE_PED_IS_USING
     return (car || carHalf) && (call(0xA848BFF0F7C2B682ull, {car, carHalf}) & 0xFF) != 0;  // _IS_ENTITY_FROZEN
 }
-void letCarsGo(uint32_t place, uint32_t who) {
+void letCarsGo(int lot, uint32_t who) {
+    const uint32_t place = kAll[lot].place;
     static ULONGLONG next = 0;
     if (!who || GetTickCount64() < next) return;
     next = GetTickCount64() + 100;
     if (!ours(kPlaces) || !inFrozenCar()) return;
+    // Only at this lot's own spaces: a mission's helicopter over the tower and a car on a space of the home's own garage are held frozen too.
+    uint64_t half = 0;
+    const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);  // PLAYER_PED_ID
+    float x = 0, y = 0;
+    where(player, half, x, y);
+    if (lots::toSpaces(lot, x, y) >= 15 || (lot == kTower && g_upTop)) return;
     o_enter(place, kInGarage, who, kGarageArea);
     bool frozen = true;
     for (const ULONGLONG end = GetTickCount64() + 2000; frozen && GetTickCount64() < end; frozen = inFrozenCar()) host::wait(0);
@@ -1131,13 +1146,6 @@ private:
     };
     enum class Step { waits, said, done };
     void drop() { lot_ = -1, step_ = Step::waits, until_ = 0, g_drivenFrom = -1; }
-    static void where(uint64_t player, uint64_t half, float& x, float& y) {
-        uint64_t z = 0;
-        const uint64_t xy = call(0x6C660BB25792A0F9ull, {player, half, 0}, &z);  // GET_ENTITY_COORDS
-        float p[2];
-        memcpy(p, &xy, sizeof(p));
-        x = p[0], y = p[1];
-    }
     static bool atSpots() {
         AcquireSRWLockShared(&g_towerLock);
         const bool in = std::any_of(std::begin(g_arrivals), std::end(g_arrivals), [](const Arrival& a) { return a.kind == kAtSpots && a.in; });
@@ -1264,8 +1272,8 @@ public:
         remember();
     }
     void letGo() const {
-        if (at_.lot >= 0 && told_) letCarsGo(kAll[at_.lot].place, at_.who);
-        else letCarsGo(kAll[kTower].place, g_visitor);
+        if (at_.lot >= 0 && told_) letCarsGo(at_.lot, at_.who);
+        else letCarsGo(kTower, g_visitor);
     }
 private:
     void tellGame(ULONGLONG now) {
