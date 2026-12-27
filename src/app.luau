@@ -4,7 +4,7 @@
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
 -- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
 -- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
-local BUILD = 12  -- this script's own: raise it with every change, so the newest copy shows the app
+local BUILD = 13  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -441,7 +441,7 @@ end
 local function start(dt: number)
     if not UI then
         if notice then return end
-        local h, why = g.page("ViceGarage", "The ViceGarage app needs VISE's UI kit: the scripts\\lib folder of VISE 0.9.5 or later. Install VISE again with its own installer.", { "Back" }, 0, 6)
+        local h, why = g.page("ViceGarage", "The ViceGarage app needs VISE's UI kit: the scripts\\lib folder of VISE 1.0.1 or later. Install VISE again with its own installer.", { "Back" }, 0, 6)
         if type(h) == "string" then notice = h else say("no page: " .. tostring(why)) end
         return
     end

@@ -37,7 +37,7 @@ body:
     attributes:
       label: Versions
       description: The mod, VISE and the game build, if you know them. The log has them too.
-      placeholder: ViceGarage 0.4.2, VISE 0.9.7, game 1.0.2.1
+      placeholder: ViceGarage 0.5.1, VISE 1.0.1, game 1.0.2.1
   - type: checkboxes
     id: suite
     attributes:
