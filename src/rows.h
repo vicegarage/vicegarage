@@ -7,9 +7,11 @@
 
 namespace rows {
 
-inline bool copy(void* d, const void* s, size_t n) {
+// The call goes by way of a pointer that is read every time: Clang turns a plain memcpy of a few bytes into a bare read, which its __try does not cover.
+inline void* (*volatile g_memcpy)(void*, const void*, size_t) = memcpy;
+__declspec(noinline) inline bool copy(void* d, const void* s, size_t n) {
     __try {
-        memcpy(d, s, n);
+        g_memcpy(d, s, n);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
