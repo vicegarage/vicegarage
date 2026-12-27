@@ -16,7 +16,7 @@ namespace {
 // The game's styles for a garage on sale and for the player's own, and the picture both have.
 constexpr uint32_t kForSale = 0xE87FC040, kOwned = 0x493FE1FE, kGarage = 0x79B23F08;
 
-struct Made { std::atomic<int32_t> id; lots::Icon icon; std::atomic<bool> full; };  // the id is read by the game's scripts too
+struct Made { std::atomic<int32_t> id; lots::Icon icon; std::atomic<bool> full; bool before; };  // the id is read by the game's scripts too; before: from before a save was loaded
 Made g_made[lots::kLots];
 
 uint64_t two(float x, float y) {
@@ -25,6 +25,13 @@ uint64_t two(float x, float y) {
     return a | uint64_t(b) << 32;
 }
 bool exists(int32_t id) { return id && (host::native(0xBF7F4C4E327D05E8ull, {static_cast<uint32_t>(id)}) & 0xFF); }  // DOES_BLIP_EXIST
+// The game answers that, and changes or removes an icon, only for the game script that made it. VISE runs a mod under more than one: driving into a car shop
+// it is another for a few frames (seen 2026-12-27). Where an icon is can be asked under any (0, 0, 0: there is none).
+bool placed(int32_t id) {  // GET_BLIP_COORDS
+    uint64_t z = 0;
+    const uint64_t xy = host::native(0x684259FCDFE3CE68ull, {static_cast<uint32_t>(id)}, &z);
+    return xy || static_cast<uint32_t>(z);
+}
 
 // What the realty app asks for "Set destination" and "View on map": a place's icon, and its position.
 // The game looks these up among its own places only. Never answer its other question, which place an icon is of (0x2F6A7C0):
@@ -190,11 +197,17 @@ const char* answer(uint8_t* gameBase) {
     return why ? why : host::hook(kPositionOf.at, reinterpret_cast<void*>(&hkPositionOf), reinterpret_cast<void**>(&o_positionOf));
 }
 
+void saveLoaded() {
+    for (Made& m : g_made) m.before = true;
+}
+
 void keep(int lot, lots::Icon icon) {
     Made& m = g_made[lot];
     const int32_t old = m.id;
     const uint32_t place = lots::kAll[lot].place;
     const bool there = exists(old), was = m.full;
+    if (old && !there && !m.before && placed(old)) return;  // it was taken for gone then, and a second one made (B-069): the next time will do
+    m.before = false;
     const bool full = icon == lots::Icon::owned && (host::native(0x89DBDF4C7826D5EEull, {place, 0}) & 0xFF) == 0xFF;  // _GET_LOT_INDEX_OF_ESTATE: its free spots, 255 for none
     constexpr uint32_t kFull = 0xAAFEF267;  // the car beside the icon of a garage of the game's with no free spot
     m.full = full;
