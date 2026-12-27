@@ -57,16 +57,15 @@ public:
     static constexpr uint64_t kWhile = 3000;
     void saveLoaded() { cars_.clear(); }
     bool look(uint64_t now, uint32_t number, bool there) {
-        if (there) return cars_[number] = {true, 0}, false;
+        if (there) return cars_[number] = 0, false;
         const auto it = cars_.find(number);
-        if (it == cars_.end() || !it->second.seen) return false;
-        if (!it->second.gone) it->second.gone = now ? now : 1;
-        if (now - it->second.gone < kWhile) return false;
+        if (it == cars_.end()) return false;
+        if (!it->second) it->second = now ? now : 1;
+        if (now - it->second < kWhile) return false;
         return cars_.erase(it), true;
     }
 private:
-    struct Is { bool seen = false; uint64_t gone = 0; };
-    std::map<uint32_t, Is> cars_;
+    std::map<uint32_t, uint64_t> cars_;  // seen in this play: since when it is gone, 0: it is there
 };
 
 }  // namespace reserved_list
