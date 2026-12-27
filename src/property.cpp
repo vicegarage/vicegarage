@@ -1508,7 +1508,7 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
-            g_refill.forget(), cars::saveLoaded();
+            g_refill.forget(), cars::saveLoaded(), icons::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
