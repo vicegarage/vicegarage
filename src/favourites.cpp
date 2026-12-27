@@ -13,6 +13,7 @@
 #include "favourites_rules.h"
 #include "game.h"
 #include "host.h"
+#include "words.h"
 #include "settings.h"
 #include "property.h"
 #include "property_rules.h"
@@ -536,6 +537,6 @@ bool message(uint32_t* out) {
     return copy(out, &kFocus, 4);
 }
 
-const char* words(uint32_t text) { return text == kAddText ? "Add to Favorites" : text == kRemoveText ? "Remove from Favorites" : nullptr; }
+const char* words(uint32_t text) { return text == kAddText ? TR("Add to Favorites") : text == kRemoveText ? TR("Remove from Favorites") : nullptr; }
 
 }  // namespace favourites

@@ -74,6 +74,7 @@ std::string write(const File& f) {
 
 const char* read(const std::string& text, File& out) {
     out = {};
+    // In the game's language where it is shown (car_pages.cpp): TR("it is damaged or was changed") TR("it is no list of cars of this version")
     constexpr const char* kDamaged = "it is damaged or was changed";
     if (text.compare(0, sizeof(kHead) - 1, kHead)) return "it is no list of cars of this version";
     const size_t end = text.rfind("\nend ");

@@ -4,7 +4,7 @@
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
 -- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
 -- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
-local BUILD = 13  -- this script's own: raise it with every change, so the newest copy shows the app
+local BUILD = 14  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -50,16 +50,33 @@ local function list()
 end
 
 -- ---- text ----
+-- The app's own texts in the game's language: the mods send the ones they have (family.cpp).
+local function T(text: string): string
+    for _, s in pairs(sections) do
+        local to = type(s.words) == "table" and s.words[text]
+        if type(to) == "string" then return to end
+    end
+    return text
+end
 local function clean(s: any): string
     local t = string.gsub(tostring(s or ""), "%c", " ")
     return t
 end
+-- How many letters: in UTF-8 one can be several bytes, and each is one piece to draw.
+local function letters(s: string): number
+    local _, n = string.gsub(s, "[^\128-\191]", "")
+    return n
+end
+-- Letters the kit's font lacks (Chinese, Cyrillic) are made by VISE when asked for: before they are shown, so none comes late.
+local function ask(s: any)
+    if UI and UI.need_text and type(s) == "string" and string.find(s, "[\128-\255]") then pcall(UI.need_text, s) end
+end
 local function capital(s: string): string return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2) end
 local function tabName(mod: string): string
     local n = string.gsub(mod, "^ViceGarage", "")
-    if n == "" then return "Garage" end
-    if n == "Pics" then return "Pictures" end
-    return n
+    if n == "" then return T("Garage") end
+    if n == "Pics" then return T("Pictures") end
+    return T(n)
 end
 -- A row's state in the list: what stands under its label, and what stands in the value's place ("9 spaces|Owned"). A price row has a
 -- page with the whole state, so its line has only the first part of it.
@@ -245,7 +262,7 @@ local function listPage(s: any, all: { any })
     end
     local rows, chosen = s.rows, at[s.mod]
     if #rows == 0 then
-        words("Nothing to set up yet.", LEFT, TOP + 20, 17, "plain", GREY)
+        words(T("Nothing to set up yet."), LEFT, TOP + 20, 17, "plain", GREY)
         return
     end
     -- the first row shown: as far up as leaves the chosen one on the display
@@ -293,7 +310,7 @@ local function listPage(s: any, all: { any })
     if last < #rows then Draw.shape("tri_down", 300, BOTTOM + 10, 18, 10, GREY) end
     -- What the chosen row does, where the list leaves room for it.
     local note = clean(rows[chosen].note)
-    if last == #rows and from == 1 and note ~= "" and Draw.count() + #note < PIECES and y + 10 + lines(note, LEFT, 0, 16, "plain", GREY, WIDE, true) < BOTTOM then
+    if last == #rows and from == 1 and note ~= "" and Draw.count() + letters(note) < PIECES and y + 10 + lines(note, LEFT, 0, 16, "plain", GREY, WIDE, true) < BOTTOM then
         lines(note, LEFT, y + 10, 16, "plain", GREY, WIDE)
     end
 end
@@ -315,7 +332,7 @@ local function rowPage(r: any)
     for i, what in ipairs(things(r)) do
         if what == "value" then
             box(y, 160, i == row)
-            words("Price", LEFT + 24, y + 34, 18, "plain", GREY)
+            words(T("Price"), LEFT + 24, y + 34, 18, "plain", GREY)
             words(clean(r.value), LEFT + WIDE - 24, y + 28, 26, "bold", WHITE, "right", 380)
             local x0, wide = LEFT + 34, WIDE - 68
             local x = x0 + wide * math.clamp(tonumber(r.place) or 0, 0, 10) / 10
@@ -334,13 +351,15 @@ end
 local function askPage(r: any)
     head(clean(r.label))
     local q, rest = string.match(clean(r.ask), "^(.-%?)%s*(.*)$")
+    if not q then q, rest = string.match(clean(r.ask), "^(.-？)%s*(.*)$") end  -- the wide question mark of Chinese and Japanese
     if not q then q, rest = clean(r.ask), "" end
     local y = 200
     y += lines(q, LEFT, y, 22, "bold", WHITE, WIDE) + 22
     if rest ~= "" then y += lines(rest, LEFT, y, 17, "plain", GREY, WIDE) + 22 end
     y += 24
-    button("Yes, " .. clean(r.select), y, yes, PINK, INK)
-    button("No", y + 116, not yes)
+    local sure = string.gsub(T("Yes, {action}"), "{action}", function() return clean(r.select) end)
+    button(sure, y, yes, PINK, INK)
+    button(T("No"), y + 116, not yes)
 end
 
 local function splashing(): boolean return since < SPLASH_TIME and splash ~= nil and splash ~= "" end
@@ -354,7 +373,7 @@ local function paint()
     local s, all, r = now()
     if not s then
         words("ViceGarage", LEFT, 46, 25, "bold", WHITE)
-        words("One moment...", LEFT, TOP, 17, "plain", GREY)
+        words(T("One moment..."), LEFT, TOP, 17, "plain", GREY)
     elseif r and asking then askPage(r) elseif r then rowPage(r) else listPage(s, all) end
 end
 
@@ -441,7 +460,7 @@ end
 local function start(dt: number)
     if not UI then
         if notice then return end
-        local h, why = g.page("ViceGarage", "The ViceGarage app needs VISE's UI kit: the scripts\\lib folder of VISE 1.0.1 or later. Install VISE again with its own installer.", { "Back" }, 0, 6)
+        local h, why = g.page("ViceGarage", "The ViceGarage app needs VISE's UI kit: the scripts\\lib folder of VISE 1.0.1 or later. Install VISE again with its own installer.", { T("Back") }, 0, 6)
         if type(h) == "string" then notice = h else say("no page: " .. tostring(why)) end
         return
     end
@@ -521,6 +540,12 @@ ev.on("vicegarage.app.section", function(p: any)
         if inside and inside.mod == p.mod then inside, asking = nil, false end
     end
     sections[p.mod] = p
+    ask(p.title)
+    ask(p.said)
+    if type(p.words) == "table" then for _, to in pairs(p.words) do ask(to) end end
+    for _, r in ipairs(p.rows) do
+        if type(r) == "table" then for _, what in pairs(r) do ask(what) end end
+    end
 end)
 
 vise.on_tick(function(dt: number)

@@ -15,6 +15,7 @@
 #include "cars.h"
 #include "game.h"
 #include "host.h"
+#include "words.h"
 #include "listing.h"
 #include "icons.h"
 #include "impound.h"
@@ -1485,13 +1486,13 @@ void carsChanged(uint32_t item) { g_refill.ask(item); }
 
 void script() {
     for (bool told = false; !g_ready || !g_hooked; host::wait(0)) {
-        family::keep();
+        family::keep(), names::speak();
         if (told || !g_off) continue;
         uint64_t half = 0;
         const uint64_t player = call(0x6471F11FF69D8A77ull, {}, &half);          // PLAYER_PED_ID
         if (!(call(0xD1F0E9882BD42914ull, {player, half}) & 0xFF)) continue;  // DOES_ENTITY_EXIST
         told = true;
-        host::notify("The garage is off. Cars parked in your lots are lost if the game saves now. Close the game without saving; vise.log says why.");
+        host::notify(TR("The garage is off. Cars parked in your lots are lost if the game saves now. Close the game without saving; vise.log says why."));
     }
     if (g_cars) game::logf("%d spots; %d kinds of cars fit in them", rules::kSpots, g_cars);
     if (!ours(kPlaces)) add(kPlaces);  // a hot reload mid-game: the older copy took ours out
@@ -1505,7 +1506,7 @@ void script() {
     ULONGLONG paintAgain = 0;  // when a picture may be tried again that VISE didn't take
     int starred[kLots] = {-1, -1, -1, -1};  // whether each lot's picture has the star
     for (;; host::wait(0)) {
-        family::keep();
+        family::keep(), names::speak();
         favourites::keep();
         keepPlaces();
         if (loads != g_loads) {

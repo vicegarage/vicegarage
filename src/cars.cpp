@@ -21,6 +21,7 @@
 #include "records.h"
 #include "reserved.h"
 #include "settings.h"
+#include "words.h"
 
 namespace cars {
 namespace {
@@ -74,17 +75,13 @@ void show() {
 void look(uint8_t* base) {
     const lost_texts::Count& c = lost_cars::missing();
     car_pages::Lost& l = g.backup.lost = {};
-    if (lost_cars::bringing()) l.label = "Bringing them back...", l.note = "One moment.";
+    if (lost_cars::bringing()) l.label = TR("Bringing them back..."), l.note = TR("One moment.");
     else if (c.any()) l.label = lost_texts::label(c), l.note = lost_texts::note(c), l.ask = c.can() ? lost_texts::ask(c) : "", l.forget = lost_texts::forget(c);
     if (!lost_cars::bringing())
         for (const lost_cars::Earlier& e : lost_cars::earlier()) l.earlier.push_back({e.when, e.what, lost_texts::note(e.missing), e.missing.can() ? lost_texts::ask(e.missing) : ""});
     garages::read(base, g.view);
     g.backup.restore = g.backup.wrong.empty() && !g.file.view.cars.empty() ? garages::restore(g.view, g.file.view) : garages::Restore{};
     g.pages.check(g.view);
-}
-std::string spotName(Spot s) {
-    const garages::Garage* at = g.view.garage(s.garage);
-    return "space " + std::to_string(s.space + 1) + " at " + (at ? at->name : "the garage");
 }
 
 }  // namespace
@@ -100,13 +97,13 @@ bool sitsIn(const std::vector<garages::Step>& steps) {
 namespace {
 void move(uint8_t* base, const Do& d) {
     const std::vector<garages::Step> steps = garages::move(g.view, d.number, d.to);
-    if (steps.empty()) return say("That car is not there any more.");
-    if (sitsIn(steps)) return say("Get out of the car first.");
+    if (steps.empty()) return say(TR("That car is not there any more."));
+    if (sitsIn(steps)) return say(TR("Get out of the car first."));
     const View was = g.view;
     const Car car = was.cars[was.byNumber(d.number)];
     if (!garages::carryAll(base, was, steps)) {
         game::logf("%08X could not be moved to space %d of %08X", car.key, d.to.space + 1, d.to.garage);
-        return say("The game refused. Nothing was moved.");
+        return say(TR("The game refused. Nothing was moved."));
     }
     if (was.reservationOf(car.number)) {  // the reservation goes with it, but not to a garage of the game's
         const garages::Garage* to = was.garage(d.to.garage);
@@ -114,7 +111,9 @@ void move(uint8_t* base, const Do& d) {
         else reserved::release(car.number);
     }
     game::logf("%08X (%08X) moved from space %d of %08X to space %d of %08X%s", car.key, car.number, car.space + 1, car.garage, d.to.space + 1, d.to.garage, steps.size() > 1 ? ", and the car there to its space" : "");
-    say("The " + car.name + (steps.size() > 1 ? " swapped to " : " is in ") + spotName(d.to) + ".");
+    const garages::Garage* at = g.view.garage(d.to.garage);
+    say(words::filled(steps.size() > 1 ? TR("The {car} swapped to space {space} at {garage}.") : TR("The {car} is in space {space} at {garage}."),
+                      {{"car", car.name.c_str()}, {"space", words::Number(d.to.space + 1)}, {"garage", at ? at->name.c_str() : TR("the garage")}}));
     property::carsChanged(d.to.garage);
     if (car.garage != d.to.garage) property::carsChanged(car.garage);
     g.pages.show(d.to);
@@ -143,10 +142,11 @@ bool restoreNext(uint8_t* base) {
         const bool ok = garages::bring(base, c, g.file.looks[one.car], one.to);
         g.brought += ok;
         game::logf("%08X (%08X) %s space %d of %08X", c.key, c.number, ok ? "is back, in" : "could not be brought back to", one.to.space + 1, one.to.garage);
-        if (g.next < g.plan.cars.size()) return say("Bringing back car " + std::to_string(g.next + 1) + " of " + std::to_string(g.plan.cars.size()) + "..."), false;
+        if (g.next < g.plan.cars.size()) return say(words::filled(TR("Bringing back car {number} of {count}..."), {{"number", words::Number(static_cast<long long>(g.next + 1))}, {"count", words::Number(static_cast<long long>(g.plan.cars.size()))}})), false;
     }
     const int left = static_cast<int>(g.plan.cars.size()) - g.brought;
-    say(std::to_string(g.brought) + (g.brought == 1 ? " car is back." : " cars are back.") + (left ? " " + std::to_string(left) + " could not be brought back." : ""));
+    const std::string back = g.brought == 1 ? TR("1 car is back.") : words::filled(TR("{count} cars are back."), {{"count", words::Number(g.brought)}});
+    say(left ? back + " " + words::filled(TR("{count} could not be brought back."), {{"count", words::Number(left)}}) : back);
     for (const garages::Garage& x : g.view.garages)
         for (const garages::Restore::One& one : g.plan.cars)
             if (one.to.garage == x.item) {
@@ -165,7 +165,7 @@ void takeFile() {
     ReleaseSRWLockExclusive(&g_lock);
     if (!done) return;
     g.backup.when = g.file.when, g.backup.cars = static_cast<int>(g.file.view.cars.size());
-    if (g.writing) say(failed ? "The file could not be written. Nothing was backed up." : std::to_string(g.backup.cars) + (g.backup.cars == 1 ? " car is backed up." : " cars are backed up.")), g.writing = false;
+    if (g.writing) say(failed ? TR("The file could not be written. Nothing was backed up.") : g.backup.cars == 1 ? TR("1 car is backed up.") : words::filled(TR("{count} cars are backed up."), {{"count", words::Number(g.backup.cars)}})), g.writing = false;
 }
 
 std::string slurp(const std::wstring& path) {
@@ -245,7 +245,7 @@ void tick(uint8_t* base) {
         if (g.doing.what != Do::backup) {
             const records::Can can = records::ask();
             if (can == records::Can::soon) return;
-            if (can == records::Can::no) return g.doing = {}, say("The game isn't ready for this. Try again in a moment."), show();
+            if (can == records::Can::no) return g.doing = {}, say(TR("The game isn't ready for this. Try again in a moment.")), show();
         }
         if (g.doing.what == Do::restore) {
             if (!restoreNext(base)) return show();
@@ -283,11 +283,13 @@ void tick(uint8_t* base) {
         const int c = g.view.byNumber(d.number);
         if (d.what == Do::reserve) reserved::set(d.number, d.to);
         else reserved::release(d.number);
-        if (c >= 0) say((d.what == Do::reserve ? "Reserved for the " : "Not reserved any more for the ") + g.view.cars[c].name + ": " + spotName(d.to) + ".");
+        const garages::Garage* at = g.view.garage(d.to.garage);
+        if (c >= 0) say(words::filled(d.what == Do::reserve ? TR("Reserved for the {car}: space {space} at {garage}.") : TR("Not reserved any more for the {car}: space {space} at {garage}."),
+                                      {{"car", g.view.cars[c].name.c_str()}, {"space", words::Number(d.to.space + 1)}, {"garage", at ? at->name.c_str() : TR("the garage")}}));
         return look(base), show();
     }
-    if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
-    if (g.doing.what == Do::move) say("Moving...");
+    if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say(TR("Bringing back your cars..."));
+    if (g.doing.what == Do::move) say(TR("Moving..."));
     show();
 }
 

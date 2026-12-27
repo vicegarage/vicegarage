@@ -47,7 +47,9 @@ struct Out {
 // {"v":1,"mod":"ViceGarage","version":"0.3.3","order":0,"rows":[{"label":..,"state":..,"value":..,"note":..,"select":..,"ask":..,
 // "change":true,"slider":true,"place":4}]}. With pages also "pages":true,"page":7,"focus":3,"title":..,"said":.., and "open":true for a row that
 // leads to another; there what is empty is left out. Its length, or 0 when it doesn't fit in cap.
-inline size_t sectionJson(const Section& s, const Row* rows, int32_t count, char* out, size_t cap) {
+struct Word { const char *from, *to; };  // one of the app's own texts in the game's language
+// With words, "words":{"No":"..",..} follows the rows.
+inline size_t sectionJson(const Section& s, const Row* rows, int32_t count, char* out, size_t cap, const Word* words = nullptr, int32_t wordCount = 0) {
     Out o{out, cap};
     o.raw("{\"v\":"), o.num(kVersion), o.raw(","), o.field("mod", s.name), o.raw(","), o.field("version", s.version);
     o.raw(",\"order\":"), o.num(s.order);
@@ -75,7 +77,9 @@ inline size_t sectionJson(const Section& s, const Row* rows, int32_t count, char
         else if (r.does & kCanChange && r.options[0]) o.raw(","), o.field("options", r.options);
         o.raw("}");
     }
-    o.raw("]}");
+    o.raw("]");
+    for (int32_t i = 0; i < wordCount; i++) o.raw(i ? "," : ",\"words\":{"), o.str(words[i].from), o.raw(":"), o.str(words[i].to);
+    o.raw(wordCount ? "}}" : "}");
     return o.ok ? o.n : 0;
 }
 

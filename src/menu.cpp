@@ -7,6 +7,7 @@
 #include "family.h"
 #include "lots.h"
 #include "settings.h"
+#include "words.h"
 
 namespace menu {
 namespace {
@@ -18,15 +19,15 @@ int32_t rows(family::Row* out, int32_t room) {
     if (room < kRows) return 0;
     const lots::Settings s = settings::now();
     family::Row& c = out[kCars] = {sizeof(family::Row), family::kCanChange};
-    snprintf(c.label, sizeof(c.label), "Cars are parked");
-    snprintf(c.value, sizeof(c.value), "%s", s.noseIn ? "Nose in" : "Nose out");
-    snprintf(c.options, sizeof(c.options), "Nose out|Nose in");
-    snprintf(c.note, sizeof(c.note), "Which way cars stand in your lots. Parked cars turn round when you next arrive.");
+    words::fill(c.label, TR("Cars are parked"));
+    words::fill(c.value, s.noseIn ? TR("Nose in") : TR("Nose out"));
+    words::fill(c.options, "{a}|{b}", {{"a", TR("Nose out")}, {"b", TR("Nose in")}});
+    words::fill(c.note, TR("Which way cars stand in your lots. Parked cars turn round when you next arrive."));
     family::Row& w = out[kWhere] = {sizeof(family::Row), family::kCanChange};
-    snprintf(w.label, sizeof(w.label), "Cars put away go to");
-    snprintf(w.value, sizeof(w.value), "%s", s.nearest ? "Nearest garage" : "Your lots first");
-    snprintf(w.options, sizeof(w.options), "Your lots first|Nearest garage");
-    snprintf(w.note, sizeof(w.note), "%s", s.nearest ? "A car you put away goes to the nearest garage with room, yours or the game's." : "A car you put away goes to your lots first, the Set Priority one before the others.");
+    words::fill(w.label, TR("Cars put away go to"));
+    words::fill(w.value, s.nearest ? TR("Nearest garage") : TR("Your lots first"));
+    words::fill(w.options, "{a}|{b}", {{"a", TR("Your lots first")}, {"b", TR("Nearest garage")}});
+    words::fill(w.note, s.nearest ? TR("A car you put away goes to the nearest garage with room, yours or the game's.") : TR("A car you put away goes to your lots first, the Set Priority one before the others."));
     return kRows;
 }
 
