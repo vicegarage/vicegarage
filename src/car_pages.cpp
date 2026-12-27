@@ -67,6 +67,24 @@ void restoreRow(Row& r, const Backup& b) {
     put(r.ask, "Bring back %d car%s? This save doesn't have %s. Your other cars stay as they are.", n, s(n), n == 1 ? "it" : "them");
 }
 
+int lostRows(const Lost& l, Row* out) {
+    if (!l.earlier.empty()) {
+        Row& e = blank(out[l.own()]);
+        put(e.label, "Bring back lost cars"), put(e.state, "%d list%s to pick from", static_cast<int>(l.earlier.size()), s(static_cast<int>(l.earlier.size())));
+        put(e.note, "Pick a time when they were all there. Only cars you don't have come back.");
+        e.does = family::kCanSelect | family::kOpens, put(e.select, "open");
+    }
+    if (!l.own()) return l.rows();
+    Row& r = blank(out[0]);
+    put(r.label, "%s", l.label.c_str()), put(r.note, "%s", l.note.c_str());
+    if (!l.ask.empty()) r.does = family::kCanSelect, put(r.select, "bring them back"), put(r.ask, "%s", l.ask.c_str());
+    if (l.own() == 1) return l.rows();
+    Row& f = blank(out[1]);
+    put(f.label, "Forget them"), put(f.note, "For cars and lots you don't want back.");
+    f.does = family::kCanSelect, put(f.select, "forget them"), put(f.ask, "%s", l.forget.c_str());
+    return l.rows();
+}
+
 }  // namespace
 
 std::string Pages::title(const View& v) const {
@@ -74,6 +92,7 @@ std::string Pages::title(const View& v) const {
     const int c = v.byNumber(number_);
     switch (where_) {
         case Where::garages: return "";
+        case Where::earlier: return "Lost cars";
         case Where::toGarage: return c < 0 ? "" : "Move the " + v.cars[c].name;
         default: return where_ == Where::spaces && garage_ == kNone ? kWithout : g ? g->name : "";
     }
@@ -81,6 +100,7 @@ std::string Pages::title(const View& v) const {
 
 int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
     int n = 0;
+    if (where_ == Where::garages && room > 4) n = lostRows(b.lost, out);
     if (where_ == Where::garages || where_ == Where::toGarage) {
         for (const Garage& g : v.garages) {
             if (n + 3 >= room) break;
@@ -98,6 +118,15 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
             put(r.select, "open");
         }
         if (where_ == Where::garages && n + 2 <= room) backupRow(blank(out[n]), v, b), restoreRow(blank(out[n + 1]), b), n += 2;
+        return n;
+    }
+    if (where_ == Where::earlier) {
+        for (const Lost::Earlier& e : b.lost.earlier) {
+            if (n == room) break;
+            Row& r = blank(out[n++]);
+            put(r.label, "%s", e.when.c_str()), put(r.state, "%s", e.what.c_str()), put(r.note, "%s", e.note.c_str());
+            if (!e.ask.empty()) r.does = family::kCanSelect, put(r.select, "bring them back"), put(r.ask, "%s", e.ask.c_str());
+        }
         return n;
     }
     const bool to = where_ == Where::toSpace;
@@ -151,11 +180,12 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
             if (v.garages[i].item == item) return static_cast<int>(i);
         return item == kNone ? static_cast<int>(v.garages.size()) : 0;
     };
-    const int garages = static_cast<int>(v.garages.size()), rest = garages + !without(v).empty();
+    const int garages = static_cast<int>(v.garages.size()), rest = garages + !without(v).empty(), lost = b.lost.rows();
     if (key == family::kOpen) return home(), Do{};
     if (key == family::kBack) {
         const int c = v.byNumber(number_);
-        if (where_ == Where::spaces) go(Where::garages, indexOf(garage_));
+        if (where_ == Where::spaces) go(Where::garages, lost + indexOf(garage_));
+        else if (where_ == Where::earlier) go(Where::garages, b.lost.own());
         else if (where_ == Where::toGarage) go(Where::spaces, c < 0 || v.cars[c].space < 0 ? 0 : v.cars[c].space);
         else if (where_ == Where::toSpace) go(Where::toGarage, indexOf(to_));
         return {};
@@ -163,11 +193,18 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
     if (key != family::kSelect || busy || row < 0) return {};
     switch (where_) {
         case Where::garages:
+            if (row < b.lost.own()) return {row ? Do::forgetLost : b.lost.ask.empty() ? Do::nothing : Do::bringLost};
+            if (row < lost) return go(Where::earlier, 0), Do{};
+            row -= lost;
             if (row < garages) garage_ = v.garages[row].item, go(Where::spaces, 0);
             else if (row < rest) garage_ = kNone, go(Where::spaces, 0);
             else if (row == rest && movable(v)) return {Do::backup};
             else if (row == rest + 1 && b.wrong.empty() && b.restore.possible()) return {Do::restore};
             return {};
+        case Where::earlier:
+            if (row >= static_cast<int>(b.lost.earlier.size()) || b.lost.earlier[row].ask.empty()) return {};
+            home();
+            return {Do::bringEarlier, static_cast<uint32_t>(row)};
         case Where::spaces: {
             const std::vector<int> loose = without(v);
             const int c = garage_ != kNone ? v.carAt(garage_, row) : row < static_cast<int>(loose.size()) ? loose[row] : -1;

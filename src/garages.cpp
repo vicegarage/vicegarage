@@ -152,6 +152,28 @@ bool read(uint8_t* base, View& out) {
     return true;
 }
 
+bool kept(uint8_t* base, std::vector<Kept>& cars, std::vector<uint32_t>& others, std::vector<uint32_t>& known) {
+    cars.clear(), others.clear(), known.clear();
+    if (!owned::read(base, g_all)) return false;
+    for (int i = 0; i < g_all.count; i++) {
+        const owned::Vehicle& v = g_all.all[i];
+        uint32_t number = 0;
+        if (!rows::copy(&number, v.item + 0x5C, 4) || !number) continue;
+        // A save without the mods loses the boats together with the cars: they can't tell whose list it is.
+        if (!v.look || !fitsSpace(base, v.key)) { known.push_back(number); continue; }
+        if (v.inUseBy == kStoryKeepsIt || (v.loose && v.key == kGanado)) { others.push_back(number); continue; }
+        if (std::any_of(cars.begin(), cars.end(), [&](const Kept& c) { return c.number == number; })) continue;  // two with one number: the first counts
+        const int space = v.garage && !v.inUse() ? spaceOf(v.slot) : -1;
+        cars.push_back({number, v.key, v.look, space >= 0 ? v.garage : 0, space});
+    }
+    return true;
+}
+std::string nameOf(uint32_t key) { return carName(key); }
+bool canBring(uint8_t* base, uint32_t key) {
+    uint32_t price = 0;
+    return fitsSpace(base, key) && listing::price(key, price);
+}
+
 bool carry(uint8_t* base, const Step& s) {
     if (s.to && takenMeanwhile(base, s.to, s.number)) return game::logf("space %d of %08X is taken", s.to.space + 1, s.to.garage), false;
     static owned::Holder h;
@@ -172,6 +194,7 @@ bool bring(uint8_t* base, const Car& c, const car_file::Look& look, Spot to) {
     const uint32_t slot = rules::spotName(to.space);
     if (!fitsSpace(base, c.key) || !listing::price(c.key, price)) return game::logf("%08X can't be restored: this game has no such car to give", c.key), false;
     if (takenMeanwhile(base, to, c.number)) return game::logf("space %d of %08X is taken", to.space + 1, to.garage), false;
+    if (owned::exists(base, c.number)) return game::logf("%08X (%08X) is somewhere already, or that can't be told: not made again", c.key, c.number), false;
     if (!owned::holderOf(base, to.garage, h) || !owned::money(base, money)) return false;
     const uint32_t record = looks::make(base, look);  // first: a car without a look would be left over as a car that is none
     if (!record) return false;

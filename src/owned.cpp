@@ -141,6 +141,10 @@ bool parked(uint8_t* base, std::vector<Parked>& out) {
         if (i.at<uint32_t>(0x70)) out.push_back({i.at<uint32_t>(0x5C), i.at<uint32_t>(0x70), i.at<uint32_t>(0x54)});
     });
 }
+bool exists(uint8_t* base, uint32_t number) {
+    bool found = false;
+    return !records(base, [&](const Item& i) { found |= i.at<uint32_t>(0x5C) == number; }) || found;
+}
 bool countImpounded(uint8_t* base, int& all, int& impounded) {
     all = impounded = 0;
     return records(base, [&](const Item& i) { all++, impounded += (i.at<uint32_t>(0x6C) & kImpounded) != 0; });
