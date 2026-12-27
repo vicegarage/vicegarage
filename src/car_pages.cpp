@@ -31,6 +31,20 @@ std::vector<int> without(const View& v) {
 }
 constexpr char kWithout[] = "Not in a garage";
 
+// Where that car could have its space reserved, or has: in one of the mod's lots, where it stands now. A reserved one that is out is not on any page.
+Spot reservable(const View& v, uint32_t number) {
+    const int c = v.byNumber(number);
+    const Garage* g = c < 0 || v.cars[c].story ? nullptr : v.garage(v.cars[c].garage);
+    return g && g->lot && v.cars[c].space >= 0 ? Spot{v.cars[c].garage, v.cars[c].space} : Spot{};
+}
+void reserveRow(Row& r, const View& v, uint32_t number) {
+    const Spot at = reservable(v, number);
+    const bool is = v.reservation(at) != nullptr;
+    put(r.label, is ? "Stop reserving space %d" : "Reserve space %d for it", at.space + 1);
+    put(r.note, is ? "The space is kept for this car until you sell it." : "No other car is put there, also while this one is out. Ends when you sell it.");
+    r.does = family::kCanSelect, put(r.select, is ? "stop" : "reserve");
+}
+
 // "A, B and 3 more", as many as there is room for.
 std::string names(const std::vector<std::string>& all, size_t room) {
     std::string r;
@@ -101,6 +115,7 @@ std::string Pages::title(const View& v) const {
 int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
     int n = 0;
     if (where_ == Where::garages && room > 4) n = lostRows(b.lost, out);
+    if (where_ == Where::toGarage && room > 4 && reservable(v, number_)) reserveRow(blank(out[n++]), v, number_);
     if (where_ == Where::garages || where_ == Where::toGarage) {
         for (const Garage& g : v.garages) {
             if (n + 3 >= room) break;
@@ -146,7 +161,10 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
         Row& r = blank(out[n++]);
         const int c = v.carAt(g->item, i);
         const char* none = v.usable({g->item, i}) ? "Empty" : v.other({g->item, i}) ? "Taken" : "Not available";
-        put(r.label, "%d  %s", i + 1, c < 0 ? none : v.cars[c].name.c_str());
+        const garages::Reserved* kept = v.reservation({g->item, i});
+        put(r.label, "%d  %s", i + 1, c < 0 ? kept ? "Reserved" : none : v.cars[c].name.c_str());
+        if (kept && c < 0 && v.byNumber(kept->number) >= 0) put(r.state, "For your %s", v.cars[v.byNumber(kept->number)].name.c_str());
+        else if (kept && c >= 0) put(r.state, "Reserved");
         if (c >= 0) put(r.value, "%s", v.cars[c].plate.c_str());
         if (c >= 0 && v.cars[c].story) {
             put(r.value, "Stays"), put(r.note, "The story keeps this car here.");
@@ -187,7 +205,7 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
         if (where_ == Where::spaces) go(Where::garages, lost + indexOf(garage_));
         else if (where_ == Where::earlier) go(Where::garages, b.lost.own());
         else if (where_ == Where::toGarage) go(Where::spaces, c < 0 || v.cars[c].space < 0 ? 0 : v.cars[c].space);
-        else if (where_ == Where::toSpace) go(Where::toGarage, indexOf(to_));
+        else if (where_ == Where::toSpace) go(Where::toGarage, !!reservable(v, number_) + indexOf(to_));
         return {};
     }
     if (key != family::kSelect || busy || row < 0) return {};
@@ -208,10 +226,14 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
         case Where::spaces: {
             const std::vector<int> loose = without(v);
             const int c = garage_ != kNone ? v.carAt(garage_, row) : row < static_cast<int>(loose.size()) ? loose[row] : -1;
-            if (c >= 0 && !v.cars[c].story) number_ = v.cars[c].number, go(Where::toGarage, garage_ == kNone ? 0 : indexOf(garage_));
+            if (c >= 0 && !v.cars[c].story) number_ = v.cars[c].number, go(Where::toGarage, garage_ == kNone ? 0 : !!reservable(v, number_) + indexOf(garage_));
             return {};
         }
         case Where::toGarage:
+            if (const Spot at = reservable(v, number_)) {
+                if (!row) return {v.reservation(at) ? Do::release : Do::reserve, number_, at};
+                row--;
+            }
             if (row < garages) {
                 to_ = v.garages[row].item;
                 const int c = v.byNumber(number_), free = v.firstFree(to_);

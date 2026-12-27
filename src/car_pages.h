@@ -24,7 +24,7 @@ struct Backup {  // the file, as the first page shows it
     Lost lost;
 };
 struct Do {
-    enum What { nothing, move, backup, restore, bringLost, forgetLost, bringEarlier } what = nothing;
+    enum What { nothing, move, backup, restore, bringLost, forgetLost, bringEarlier, reserve, release } what = nothing;
     uint32_t number = 0;  // of the car; bringEarlier: which list
     garages::Spot to;
 };

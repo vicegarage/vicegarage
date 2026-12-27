@@ -20,6 +20,8 @@ bool canBring(uint8_t* gameBase, uint32_t key);
 bool read(uint8_t* gameBase, View& out);
 // These take some frames, and need records::ask() to have said yes. False: the game refused, and nothing has changed.
 bool carry(uint8_t* gameBase, const Step&);
+// All steps, or none: what was done is undone when one is refused. The view is from before them.
+bool carryAll(uint8_t* gameBase, const View&, const std::vector<Step>&);
 // A car of the file, given to the player for nothing.
 bool bring(uint8_t* gameBase, const Car&, const car_file::Look&, Spot to);
 

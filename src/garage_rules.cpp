@@ -31,11 +31,22 @@ int View::taken(uint32_t garage) const {
 int View::firstFree(uint32_t garage) const {
     const Garage* g = this->garage(garage);
     for (int s = 0; g && s < g->spaces; s++)
-        if (usable({garage, s}) && carAt(garage, s) < 0) return s;
+        if (usable({garage, s}) && carAt(garage, s) < 0 && !reservation({garage, s})) return s;
     return -1;
 }
+const Reserved* View::reservation(Spot s) const {
+    for (const Reserved& r : reserved)
+        if (r.at == s) return &r;
+    return nullptr;
+}
+const Reserved* View::reservationOf(uint32_t number) const {
+    for (const Reserved& r : reserved)
+        if (number && r.number == number) return &r;
+    return nullptr;
+}
 
-std::vector<Step> move(const View& v, uint32_t number, Spot to) {
+namespace {
+std::vector<Step> bring(const View& v, uint32_t number, Spot to) {
     const int i = v.byNumber(number);
     if (i < 0 || !v.usable(to)) return {};
     const Car& c = v.cars[i];
@@ -49,13 +60,32 @@ std::vector<Step> move(const View& v, uint32_t number, Spot to) {
         if (const int s = by ? -1 : v.firstFree(free.item); s >= 0) by = {free.item, s};
     return {{number, by}, {v.cars[other].number, from}, {number, to}};
 }
+}  // namespace
+std::vector<Step> move(const View& v, uint32_t number, Spot to) {
+    const Reserved* r = v.reservation(to);
+    return r && r->number != number ? std::vector<Step>{} : bring(v, number, to);
+}
+std::vector<Step> keepReserved(const View& v) {
+    for (const Reserved& r : v.reserved) {
+        const int c = v.byNumber(r.number), on = v.carAt(r.at.garage, r.at.space);
+        if (!v.usable(r.at) || (c >= 0 && c == on)) continue;
+        const Spot is = c < 0 ? Spot{} : Spot{v.cars[c].garage, v.cars[c].space};
+        if (is && v.garage(is.garage)) {
+            if (std::vector<Step> s = bring(v, r.number, r.at); !s.empty()) return s;
+        } else if (on >= 0 && !v.cars[on].story && v.cars[on].number) {
+            for (const Garage& g : v.garages)
+                if (const int free = v.firstFree(g.item); free >= 0) return {{v.cars[on].number, {g.item, free}}};
+        }
+    }
+    return {};
+}
 
 Restore restore(const View& save, const View& file) {
     Restore r;
     std::vector<uint32_t> asked, numbers;
     std::vector<Spot> used;
     const auto free = [&](Spot s) {
-        return save.usable(s) && save.carAt(s.garage, s.space) < 0 && std::find(used.begin(), used.end(), s) == used.end();
+        return save.usable(s) && save.carAt(s.garage, s.space) < 0 && !save.reservation(s) && std::find(used.begin(), used.end(), s) == used.end();
     };
     std::vector<int> homeless;
     for (size_t i = 0; i < file.cars.size(); i++) {

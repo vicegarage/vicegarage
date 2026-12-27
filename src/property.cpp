@@ -27,6 +27,7 @@
 #include "pictures.h"
 #include "property_rules.h"
 #include "realty.h"
+#include "reserved.h"
 #include "rows.h"
 #include "settings.h"
 
@@ -1016,7 +1017,7 @@ DWORD WINAPI keepRows(void* module) {
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
             settings::save();
-            cars::disk(), lost_cars::disk();
+            cars::disk(), lost_cars::disk(), reserved::disk();
             Sleep(5);
         }
         settings::save();
@@ -1459,7 +1460,7 @@ bool supported() { return host::gameBuild() == kBuild; }
 
 bool start() {
     if (supported()) guardSaves();  // before anything that can take time
-    lost_cars::start();
+    lost_cars::start(), reserved::start();
     g_keeper = thread(keepRows);
     return g_keeper != nullptr;
 }
@@ -1517,7 +1518,7 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
-            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded(), icons::saveLoaded(), lost_cars::saveLoaded();
+            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded(), icons::saveLoaded(), lost_cars::saveLoaded(), reserved::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
@@ -1527,6 +1528,7 @@ void script() {
             bool own[kLots];
             for (int g = 0; g < kLots; g++) own[g] = g_owned[g];
             if (homeWas > 0) lost_cars::frame(g_base, {own, homeWas, ownsLot, giveBack});  // homeWas is only known once what is owned is
+            if (homeWas > 0 && !lost_cars::bringing() && !cars::busy()) reserved::frame(g_base);
             cars::tick(g_base);
         }
         if (now < look) continue;
