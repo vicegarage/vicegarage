@@ -795,13 +795,37 @@ uint32_t* hkSetup(uint32_t* out, uint32_t a, void* b, uint32_t c) {  // on the t
 }
 
 // The game has room for 40 registered cars, and one more is never made: too few for the lots. It asks for the size once, when it starts.
+constexpr uint32_t kWanted = 400;  // the lots, the game's garages and those of other mods
+
+// VISE starts the mods some seconds after the game, and on a fast start the game has asked by then. So this runs from the moment the game is in
+// memory (startEarly): it waits for the game's table of sizes and changes ours there, until the room is made. The hook below stays for an older VISE.
+std::atomic<uint32_t> g_had{0};  // what the table had, once it was changed early
+DWORD WINAPI earlyRoom(void* p) {
+    uint8_t* const base = static_cast<uint8_t*>(p);
+    for (const ULONGLONG end = GetTickCount64() + 120000; !g_stop && GetTickCount64() < end; Sleep(1)) {
+        uint8_t *room = nullptr, *sizes = nullptr, *lists = nullptr;
+        uint32_t n = 0;
+        if (copy(&room, base + kCarRoom, 8) && room) break;
+        rules::SizeNode s{};
+        uint8_t* at = nullptr;
+        if (!copy(&sizes, base + kSizes, 8) || !sizes || !copy(&lists, sizes + 8, 8) || !lists || !copy(&n, sizes + 0x10, 4) || !n) continue;
+        if (!copy(&at, lists + size_t{kCarRoomName % n} * 8, 8)) continue;
+        for (int i = 0; at && i < 1000; i++, at = reinterpret_cast<uint8_t*>(s.next)) {  // the game may be filling it
+            if (!copy(&s, at, sizeof(s))) break;
+            if (s.name != kCarRoomName) continue;
+            if (s.size && s.size < kWanted && copy(at + offsetof(rules::SizeNode, size), &kWanted, 4)) g_had = s.size;
+            break;
+        }
+    }
+    return 0;
+}
+
 void (*o_makeCarRoom)();
 void hkMakeCarRoom() {
-    constexpr uint32_t kWanted = 400;  // the lots, the game's garages and those of other mods
     uint8_t* sizes = at<uint8_t*>(g_base + kSizes);
     uint32_t* size = sizes ? rules::sizeOf(at<rules::SizeNode**>(sizes + 8), at<uint32_t>(sizes + 0x10), kCarRoomName) : nullptr;
-    const uint32_t had = size ? *size : 0;
-    if (had && had < kWanted) *size = kWanted;
+    const uint32_t had = size ? (g_had ? g_had.load() : *size) : 0;
+    if (size && *size && *size < kWanted) *size = kWanted;
     o_makeCarRoom();
     uint8_t* room = at<uint8_t*>(g_base + kCarRoom);
     game::logf("the game has room for %u registered cars now, instead of %u", room ? at<uint32_t>(room + 0xC) : 0, had);
@@ -810,7 +834,9 @@ void moreCars() {
     uint8_t* room = nullptr;
     uint32_t n = 0;
     if (copy(&room, g_base + kCarRoom, 8) && room) {  // after a reload, or when we come too late
-        if (copy(&n, room + 0xC, 4) && n < 400) game::logf("the game has room for only %u registered cars: ViceGarage has to be there when it starts", n);
+        if (!copy(&n, room + 0xC, 4)) return;
+        if (n < kWanted) game::logf("the game has room for only %u registered cars: ViceGarage has to be there when it starts", n);
+        else if (g_had) game::logf("the game has room for %u registered cars now, instead of %u (set before it asked)", n, g_had.load());
         return;
     }
     const char* why = free(kMakeCarRoom) ? host::hook(kMakeCarRoom.at, reinterpret_cast<void*>(&hkMakeCarRoom), reinterpret_cast<void**>(&o_makeCarRoom)) : "its code is not what was expected";
@@ -1426,6 +1452,11 @@ void stop() {
     CloseHandle(g_keeper);
     g_keeper = nullptr;
     host::unlink();
+}
+
+void startEarly(uint8_t* gameBase, uint32_t build) {
+    if (!gameBase || build != kBuild) return;
+    if (const HANDLE h = CreateThread(nullptr, 0, earlyRoom, gameBase, 0, nullptr)) CloseHandle(h);
 }
 
 bool owned(int lot) { return ownsLot(lot); }

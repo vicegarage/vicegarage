@@ -6,6 +6,8 @@
 #include <cstdint>
 
 namespace property {
+// As soon as the game is in memory, seconds before start(): VISE 1.0.0 and later. Nothing can be logged yet.
+void startEarly(uint8_t* gameBase, uint32_t build);
 bool supported();  // the game build is the one the mod was made for
 bool start();      // when the loader starts the mod: the records must be there before a save loads
 void stop();       // when VISE stops it

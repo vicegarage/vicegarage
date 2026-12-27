@@ -6,6 +6,7 @@
 #include "host.h"
 #include "menu.h"
 #include "property.h"
+#include "vise.h"
 
 namespace {
 
@@ -32,3 +33,7 @@ void script() {
 }  // namespace
 
 const entry::Mod entry::mod{"ViceGarage", kVersion, start, stop, script};
+
+extern "C" __declspec(dllexport) void vise_plugin_start_early(const vise_target_image_info_v1* image) {
+    if (image) property::startEarly(reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(image->base_address)), image->coff_timestamp);
+}
