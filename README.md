@@ -43,7 +43,13 @@ The lots are on the map too. Move the cursor over one to see its price, or the c
 
 Open a stored car in the game's car delivery app and choose **Add to Favorites**. Your favorites come first among the stored
 cars, each with a star, so the cars you drive most are at the top however many you own. **Remove from Favorites** takes the
-star off again. Favorites are kept in your save. A car moves up or down the next time you open the app.
+star off again.
+
+Favorites are kept in your save and in `ViceGarage-favorites.txt`, next to the mod. Keep that file if you play in Tequila's native mode:
+there, it is the only place they are kept.
+
+Without the delivery app's Premium, **Add to Favorites** stands in the place of Upgrade to Premium on a stored car's page while
+you have a car out. The car you are using keeps the upgrade on its page.
 
 <p align="center"><img src="images/favorites.jpg" width="800" alt="The car delivery app: Add to Favorites in a car's menu, and two favorite cars with a star at the top of the stored cars"></p>
 
@@ -98,9 +104,7 @@ the app tells you what is missing.
 
 ## The way into Pegassi Tower
 
-It's at the pin. The way in is marked PARKING at the foot of the tower.
-
-<p align="center"><img src="images/map.jpg" width="480" alt="The game's map with a pin at Pegassi Tower"></p>
+Set a destination to it in the realty app. The way in is marked PARKING at the foot of the tower.
 
 ## Part of the ViceGarage suite
 
@@ -115,7 +119,7 @@ All three in one zip, always the newest versions: [ViceGarage-Suite.zip](https:/
 
 ## Requires VISE
 
-**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 0.9.5 or later.** VISE is a separate, free
+**This mod does not run without [VISE](https://github.com/letilav0/VISE), version 1.0.1 or later.** VISE is a separate, free
 project that loads mods into the game. Download it from the [VISE releases page](https://github.com/letilav0/VISE/releases)
 and install it first, **with its own installer**: the ViceGarage app uses the menu kit and the script runner it installs.
 
@@ -157,7 +161,7 @@ the priority, the way cars are parked and where they go are the same for all you
 
 ## Install
 
-1. **Required:** install [VISE](https://github.com/letilav0/VISE/releases) 0.9.5 or later, with its own installer. It goes in the folder of the program that runs
+1. **Required:** install [VISE](https://github.com/letilav0/VISE/releases) 1.0.1 or later, with its own installer. It goes in the folder of the program that runs
    the game, and makes a `plugins` folder there.
 2. Download the zip from this repo's [Releases](https://github.com/vicegarage/vicegarage/releases) page and copy
    `ViceGarage.asi` into that `plugins` folder. You can also build it yourself (below).
