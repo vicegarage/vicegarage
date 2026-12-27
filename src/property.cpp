@@ -549,7 +549,7 @@ Moved o_enter, o_leave;
 // Kinds of coming in: near the place (the stored cars are put out then), onto the property, to its parking spots (a stored car that
 // is driven away from those becomes the car in use, and the one before is put away), and into its garage.
 constexpr uint32_t kNear = 0xE180731F, kOnProperty = 0xA7BCE98F, kAtSpots = 0xC604915F, kInGarage = 0x216993EA;
-struct Arrival { uint32_t kind, who, area; bool in; };
+struct Arrival { uint32_t kind, who, area; bool in; int load; };  // load: g_loads when the game said it
 Arrival g_arrivals[] = {{kNear}, {kOnProperty}, {kAtSpots}, {kInGarage}};  // what the game said for the tower's place, in that order
 std::atomic<bool> g_upTop{false};
 SRWLOCK g_towerLock = SRWLOCK_INIT;
@@ -563,7 +563,7 @@ void tell(Moved f, uint32_t place, uint32_t kind, uint32_t who, uint32_t area) {
     }
     AcquireSRWLockExclusive(&g_towerLock);
     for (Arrival& a : g_arrivals)
-        if (a.kind == kind) a = {kind, who, area, f == o_enter};
+        if (a.kind == kind) a = {kind, who, area, f == o_enter, g_loads};
     const uint32_t to = towerGarage();
     ReleaseSRWLockExclusive(&g_towerLock);
     f(to, kind, who, area);
@@ -585,9 +585,11 @@ void changeFloors(bool up) {
         if (a.in) o_enter(to, a.kind, a.who, a.area);
     game::logf("the player went %s: the tower's arrivals go to %s", up ? "up to the game's own garage at the tower" : "down from the game's own garage at the tower", up ? "that one" : "ours");
 }
+// A save was loaded: what was said before that. The script gets here late: the game may have said already that the player, who stands in the garage up top
+// in the save, came in. With that forgotten too, our cars were not put out when they went straight down (issue #13).
 void forgetTower() {
     AcquireSRWLockExclusive(&g_towerLock);
-    for (Arrival& a : g_arrivals) a.in = false;
+    for (Arrival& a : g_arrivals) a.in = a.in && a.load == g_loads;
     ReleaseSRWLockExclusive(&g_towerLock);
 }
 constexpr uint32_t kGarageArea = 0x6622AA8C;  // the copied garage's inside, which our parking points still name
