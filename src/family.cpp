@@ -172,6 +172,18 @@ void writeScript() {
     say("script in VISE's scripts folder");
 }
 
+// Whether VISE's settings say that it starts no scripts: with that off it doesn't only stop watching their folder (VISE 1.1.0).
+bool scriptsOff() {
+    wchar_t ini[MAX_PATH] = L"", is[16] = L"";
+    const HMODULE core = GetModuleHandleW(L"vise_core.dll");
+    if (!core || !GetModuleFileNameW(core, ini, MAX_PATH)) return false;
+    wchar_t* cut = wcsrchr(ini, L'\\');
+    if (!cut || cut - ini > MAX_PATH - 12) return false;
+    wcscpy_s(cut + 1, MAX_PATH - (cut + 1 - ini), L"vise.ini");
+    GetPrivateProfileStringW(L"vise", L"enable_luau_watch", L"", is, 16, ini);
+    return !_wcsicmp(is, L"false") || !_wcsicmp(is, L"0") || !_wcsicmp(is, L"off") || !_wcsicmp(is, L"no");
+}
+
 }  // namespace
 
 void join(Section* mine) {
@@ -201,6 +213,11 @@ void keep() {
     if (!g_firstKeep) g_firstKeep = now;
     if (now - g_firstKeep < 60000) return;
     g_told = true;
+    if (scriptsOff()) {
+        say("no script answered: enable_luau_watch is off in vise.ini, so VISE starts no scripts");
+        host::notify("The ViceGarage app needs VISE's scripts, which are switched off. Set enable_luau_watch to true in vise.ini, then restart the game.");
+        return;
+    }
     say("no script answered: VISE's Luau plugin (vise-luau.asi) is missing or doesn't load scripts");
     host::notify("The ViceGarage app on your phone needs VISE's Luau scripts (vise-luau.asi, part of VISE's default install).");
 }
