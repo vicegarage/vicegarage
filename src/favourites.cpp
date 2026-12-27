@@ -370,7 +370,7 @@ const vise_gameui_api_v1* saves() {
 
 // The file: written with every change, read when the save has nothing of ours or can't be asked. The save goes before it.
 constexpr wchar_t kFile[] = L"\\ViceGarage-favorites.txt";
-std::vector<uint32_t> g_file;  // script only
+std::vector<uint32_t> g_file, g_ahead;  // script only. g_ahead: those the file knows better than any save
 bool g_fileRead = false;       // it was read, or is not there: only then is it written
 void readFile() {
     if (g_fileRead || settings::folder().empty()) return;
@@ -378,12 +378,12 @@ void readFile() {
     if (h == INVALID_HANDLE_VALUE) return void(g_fileRead = GetLastError() == ERROR_FILE_NOT_FOUND);
     std::string text(1 << 16, '\0');
     DWORD got = 0;
-    if (ReadFile(h, text.data(), static_cast<DWORD>(text.size()), &got, nullptr)) text.resize(got), g_file = fr::fileRead(text), g_fileRead = true;
+    if (ReadFile(h, text.data(), static_cast<DWORD>(text.size()), &got, nullptr)) text.resize(got), g_file = fr::fileRead(text), g_ahead = fr::fileRead(text, '*'), g_fileRead = true;
     CloseHandle(h);
 }
 void writeFile() {  // whole or not at all
     const std::wstring to = settings::folder() + kFile, fresh = to + L".new";
-    const std::string text = fr::fileText(g_file);
+    const std::string text = fr::fileText(g_file, g_ahead);
     HANDLE h = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD put = 0;
     const bool whole = h != INVALID_HANDLE_VALUE && WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &put, nullptr) && put == text.size();
@@ -398,6 +398,7 @@ void fileFollows() {
     ReleaseSRWLockExclusive(&g_lock);
     if (pressed.empty()) return;
     fr::follow(g_file, pressed, now);
+    fr::follow(g_ahead, pressed, g_byFile ? pressed : std::vector<uint32_t>());
     writeFile();
 }
 // VISE has nothing for us: the favourites are the file's.
@@ -429,15 +430,18 @@ void store() {
     if (generation != known) {  // another save was loaded: its favourites, or none
         known = generation;
         std::vector<uint32_t> f = present > 0 ? fr::unpack(blob, size) : g_file;  // a save without any of ours: the file's, as after playing where only that works
+        const std::vector<uint32_t> had = f;
+        if (present > 0) fr::follow(f, g_ahead, g_file);
         if (f.size() > fr::kRoom) f.resize(fr::kRoom);  // more don't fit into a save
         const size_t n = f.size();
+        const bool differs = f != had;
         g_unread = present < 0;
         AcquireSRWLockExclusive(&g_lock);
-        g_favs.swap(f), g_changed = present == 0 && n, g_byFile = g_unread;
+        g_favs.swap(f), g_changed = present == 0 ? n > 0 : present > 0 && differs, g_byFile = g_unread;
         ReleaseSRWLockExclusive(&g_lock);
-        if (const size_t had = g_file.size(); present > 0 && g_fileRead) {  // for where the save can't be asked
+        if (const size_t before = g_file.size(); present > 0 && g_fileRead) {  // for where the save can't be asked
             fr::follow(g_file, g_favs, g_favs);
-            if (g_file.size() != had) writeFile();
+            if (g_file.size() != before) writeFile();
         }
         if (g_unread) say(2, "the favourites of this save were not read, and none are kept in it: VISE was asked too late. The file has them");
         else if (n) game::logf("%zu favourites in this save", n), said = 0;

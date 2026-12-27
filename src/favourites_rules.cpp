@@ -60,17 +60,23 @@ std::vector<uint32_t> unpack(const char* data, size_t size) {
     return r;
 }
 
-std::string fileText(const std::vector<uint32_t>& favs) {
+std::string fileText(const std::vector<uint32_t>& favs, const std::vector<uint32_t>& ahead) {
     std::string s = "; ViceGarage: your favorite cars. Used when they can't be kept in the save.\r\n";
     char line[16];
     for (const uint32_t k : favs) snprintf(line, sizeof(line), "%08X\r\n", k), s += line;
+    for (const uint32_t k : ahead) snprintf(line, sizeof(line), "*%08X\r\n", k), s += line;
     return s;
 }
 
-std::vector<uint32_t> fileRead(const std::string& text) {
+std::vector<uint32_t> fileRead(const std::string& text, char before) {
     std::vector<uint32_t> r;
     for (size_t from = 0; from < text.size() && r.size() < 10 * kRoom;) {
         const size_t to = std::min(text.find('\n', from), text.size());
+        if (before && from < to && text[from] == before) from++;
+        else if (before) {
+            from = to + 1;
+            continue;
+        }
         uint32_t k = 0;
         size_t i = from;
         for (; i < to && i < from + 8; i++) {

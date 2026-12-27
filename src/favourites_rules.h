@@ -23,8 +23,10 @@ std::vector<uint32_t> unpack(const char* data, size_t size);  // anything but a 
 
 // The file beside the mod, for where VISE can't keep anything in the save (Tequila's native version): a car's number in a line, of all saves together.
 // The numbers are the game's own, by chance, so those of another save do no harm.
-std::string fileText(const std::vector<uint32_t>& favs);
-std::vector<uint32_t> fileRead(const std::string& text);  // lines that are no number are left out
+// `ahead`, in lines with a "*" before the number: cars that were marked or unmarked where only the file could have it. For those the file goes before a save,
+// until the player presses them where the save works.
+std::string fileText(const std::vector<uint32_t>& favs, const std::vector<uint32_t>& ahead = {});
+std::vector<uint32_t> fileRead(const std::string& text, char before = 0);  // the lines with that sign before the number; what is no number is left out
 // What the player changed since: each car in `changed` is in `list` afterwards when it is in `now`, and not when it isn't.
 void follow(std::vector<uint32_t>& list, const std::vector<uint32_t>& changed, const std::vector<uint32_t>& now);
 
