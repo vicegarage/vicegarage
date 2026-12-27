@@ -12,6 +12,7 @@ using rows::copy;
 
 constexpr uint32_t kVehicleKindRva = 0x6396980, kInventoriesRva = 0xA922BD8, kVehicleDataRva = 0x655D0B0, kPoolRva = 0x7ED5610;
 constexpr uint32_t kOwners[] = {0xC0000002, 0xC0000003};            // what the two characters own
+constexpr uint32_t kImpounded = 0x400;                              // in a record's state
 constexpr uint32_t kSpaces = 0x48C26615, kBank = 0x33D93B8C, kCash = 0x7C407083;
 
 struct Item {
@@ -116,9 +117,9 @@ bool read(uint8_t* base, List& out) {
     });
 }
 
-// The game's pool of registered vehicles, laid out as said at storedCars in property.cpp.
-bool parked(uint8_t* base, std::vector<Parked>& out) {
-    out.clear();
+namespace {
+// Calls each(record) for the game's pool of registered vehicles, laid out as said at storedCars in property.cpp. False when a part can't be read.
+template <class F> bool records(uint8_t* base, F&& each) {
     uint8_t *pool = nullptr, *records = nullptr, *marks = nullptr;
     uint32_t count = 0, inUse = 0;
     if (!base || !copy(&pool, base + kPoolRva, 8) || !pool || !copy(&records, pool, 8) || !copy(&count, pool + 0xC, 4) || !copy(&marks, pool + 0x28, 8) || !copy(&inUse, pool + 0x30, 4) || !records || !marks || !inUse || count > 1000) return false;
@@ -128,9 +129,21 @@ bool parked(uint8_t* base, std::vector<Parked>& out) {
         if (!copy(&mark, marks + size_t(i) * 4, 4)) return false;
         if ((mark & inUse) != inUse) continue;
         if (!copy(item.b, records + size_t(i) * sizeof(item.b), sizeof(item.b))) return false;
-        if (item.at<uint32_t>(0x70)) out.push_back({item.at<uint32_t>(0x5C), item.at<uint32_t>(0x70), item.at<uint32_t>(0x54)});
+        each(item);
     }
     return true;
+}
+}  // namespace
+
+bool parked(uint8_t* base, std::vector<Parked>& out) {
+    out.clear();
+    return records(base, [&](const Item& i) {
+        if (i.at<uint32_t>(0x70)) out.push_back({i.at<uint32_t>(0x5C), i.at<uint32_t>(0x70), i.at<uint32_t>(0x54)});
+    });
+}
+bool countImpounded(uint8_t* base, int& all, int& impounded) {
+    all = impounded = 0;
+    return records(base, [&](const Item& i) { all++, impounded += (i.at<uint32_t>(0x6C) & kImpounded) != 0; });
 }
 
 bool holderOf(uint8_t* base, uint32_t property, Holder& out) {

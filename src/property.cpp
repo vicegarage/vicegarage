@@ -17,6 +17,7 @@
 #include "host.h"
 #include "listing.h"
 #include "icons.h"
+#include "impound.h"
 #include "lots.h"
 #include "names.h"
 #include "family.h"
@@ -1498,7 +1499,7 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
-            g_refill.forget(), cars::saveLoaded();
+            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
@@ -1528,6 +1529,7 @@ void script() {
             g_keep[g] = !playing || g_owned[g];
         }
         if (!playing) continue;
+        if (sure) impound::keep(g_base, now);
         for (int g = 0; g < kLots; g++)
             if (sure && menu::wanted(g)) {  // for free, by the ini; sure: what is owned in this save is known
                 const Can can = g_owned[g] ? Can::no : canGive();

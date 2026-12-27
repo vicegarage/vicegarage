@@ -33,6 +33,8 @@ bool read(uint8_t* gameBase, List& out);
 struct Parked { uint32_t number, garage, slot; };
 // False when a part of it can't be read: then nothing is known to be free.
 bool parked(uint8_t* gameBase, std::vector<Parked>& out);
+// All records of registered vehicles, whatever holds them, and how many of them are in the impound. False when any part can't be read.
+bool countImpounded(uint8_t* gameBase, int& all, int& impounded);
 
 // The item that holds a garage's slots, for the player's own property. Its id: where a vehicle is moved to.
 struct Holder { uint32_t idLo = 0, idHi = 0, taken[256] = {}; int count = 0; };
