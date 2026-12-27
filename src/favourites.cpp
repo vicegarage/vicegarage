@@ -38,7 +38,7 @@ constexpr uint32_t kRowAdded = 0x5915100, kRowLen = 9;
 constexpr uint64_t kRowSum = 0x1C9725A5486C6443ull;
 constexpr uint32_t kKinds[] = {0x682549AA, 0xAC87DCA2, 0xE3C9FC15, 0x64B67C65, 0x525CC367};  // the icons of a car, motorcycle, van, bicycle, boat
 constexpr uint32_t kStar = 0xF325A796;                                                        // BLIP_EMOJI_STAR
-constexpr uint32_t kRename = 0xE9053BC4, kFree = 0xBAAE316F;  // the texts of two of a car's lines
+constexpr uint32_t kRename = 0xE9053BC4, kFree = 0xBAAE316F, kPremium = 0x74CB860A;  // the texts of a car's lines: Rename, Free 0/3, Upgrade to Premium
 constexpr uint32_t kOurs = 3;                                 // ours is always the fourth
 constexpr uint32_t kSelected = 0xB841988C, kFocus = 0x984750E7;  // messages of the phone's screen: what happened, then which row, then in which list
 constexpr uint32_t kPageRows = 0x2550B557, kLines = 0xAF0B18D6;  // the page's rows of cars, whatever their section; a car's lines
@@ -65,7 +65,7 @@ bool g_found = false;
 uint32_t g_focus = 0, g_focusAt = 0;  // the row of the page that had the focus last: its number, and its place in its section
 uint32_t g_car = 0;        // the stored car whose row was pressed last, 0: another kind of car. Its lines get ours
 uint32_t g_lineOf = 0;     // the car whose lines have ours now
-bool g_moved = false;      // ours took the place of "Free 0/3": the screen's second and third line are the app's third and fourth
+bool g_moved = false;      // ours took the place of the second line: the screen's second and third line are the app's third and fourth
 // Our line: the box (3 words), then the row (4).
 // Never freed: the game's list may still point to it when the mod goes.
 uint64_t* g_line = nullptr;
@@ -203,6 +203,7 @@ void pageRow(uint64_t field, uint64_t array, uint32_t n) {
 // array of ours in its place stops the game. There the line that only says "Free 0/3" gives its place: the two behind it move up, ours is last
 // again, and a press on the second or third line is told to the app as one on its third or fourth (message()). A "Free" line
 // that still has deliveries (+0x14 of its row) is never taken out.
+// Without Premium the second line is "Upgrade to Premium" instead. It gives its place as well, as long as a car is out: that one's page still has it.
 // 1 when ours was added behind the others, 2 when it took the place, 0 when the lines are not what we know.
 int ourLine(uint64_t list, uint64_t array, uint32_t n) {
     if (!g_car || !g_line || n < 3 || n > 4 || rd<uint32_t>(array + 8) != 4) return 0;
@@ -220,7 +221,9 @@ int ourLine(uint64_t list, uint64_t array, uint32_t n) {
         if (!copy(reinterpret_cast<void*>(array + 0x28 + 24), &mine, 8) || !copy(reinterpret_cast<void*>(list + 0x10), &four, 4)) return 0;
     } else {
         const uint64_t now[3] = {boxes[2], boxes[3], mine};
-        if (rd<uint32_t>(rows[1] + 0xC) != kFree || rd<uint32_t>(rows[1] + 0x14) || !copy(reinterpret_cast<void*>(array + 0x28 + 8), now, sizeof(now))) return 0;
+        const uint32_t second = rd<uint32_t>(rows[1] + 0xC);
+        const bool gives = second == kFree ? !rd<uint32_t>(rows[1] + 0x14) : second == kPremium && !g_out.empty();
+        if (!gives || !copy(reinterpret_cast<void*>(array + 0x28 + 8), now, sizeof(now))) return 0;
     }
     g_moved = n == 4, g_lineOf = g_car;
     return n == 3 ? 1 : 2;
