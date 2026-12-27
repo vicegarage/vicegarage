@@ -21,6 +21,13 @@ bool has(const std::vector<uint32_t>& favs, uint32_t key);
 std::string pack(const std::vector<uint32_t>& favs);          // "VGF1", then 4 bytes a key, low byte first
 std::vector<uint32_t> unpack(const char* data, size_t size);  // anything but a whole blob of ours: none
 
+// The file beside the mod, for where VISE can't keep anything in the save (Tequila's native version): a car's number in a line, of all saves together.
+// The numbers are the game's own, by chance, so those of another save do no harm.
+std::string fileText(const std::vector<uint32_t>& favs);
+std::vector<uint32_t> fileRead(const std::string& text);  // lines that are no number are left out
+// What the player changed since: each car in `changed` is in `list` afterwards when it is in `now`, and not when it isn't.
+void follow(std::vector<uint32_t>& list, const std::vector<uint32_t>& changed, const std::vector<uint32_t>& now);
+
 // A list of the app as the game keeps it: its count, its room and the size of an element. Only one that looks as expected is ever touched.
 constexpr bool carList(uint32_t count, uint32_t room, uint32_t elementSize) { return elementSize == 0x40 && count <= room && room <= 512; }
 

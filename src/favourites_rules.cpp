@@ -1,6 +1,7 @@
 #include "favourites_rules.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace favourites_rules {
@@ -57,6 +58,40 @@ std::vector<uint32_t> unpack(const char* data, size_t size) {
         if (k && !has(r, k)) r.push_back(k);
     }
     return r;
+}
+
+std::string fileText(const std::vector<uint32_t>& favs) {
+    std::string s = "; ViceGarage: your favorite cars. Used when they can't be kept in the save.\r\n";
+    char line[16];
+    for (const uint32_t k : favs) snprintf(line, sizeof(line), "%08X\r\n", k), s += line;
+    return s;
+}
+
+std::vector<uint32_t> fileRead(const std::string& text) {
+    std::vector<uint32_t> r;
+    for (size_t from = 0; from < text.size() && r.size() < 10 * kRoom;) {
+        const size_t to = std::min(text.find('\n', from), text.size());
+        uint32_t k = 0;
+        size_t i = from;
+        for (; i < to && i < from + 8; i++) {
+            const char c = text[i];
+            const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            if (d < 0) break;
+            k = k << 4 | static_cast<uint32_t>(d);
+        }
+        if (i == from + 8 && (i == to || text[i] == '\r') && k && !has(r, k)) r.push_back(k);
+        from = to + 1;
+    }
+    return r;
+}
+
+void follow(std::vector<uint32_t>& list, const std::vector<uint32_t>& changed, const std::vector<uint32_t>& now) {
+    for (const uint32_t k : changed) {
+        const auto at = std::find(list.begin(), list.end(), k);
+        if (has(now, k)) {
+            if (at == list.end()) list.push_back(k);
+        } else if (at != list.end()) list.erase(at);
+    }
 }
 
 }  // namespace favourites_rules

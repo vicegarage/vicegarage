@@ -13,6 +13,7 @@
 #include "favourites_rules.h"
 #include "game.h"
 #include "host.h"
+#include "settings.h"
 #include "property.h"
 #include "property_rules.h"
 #include "realty.h"
@@ -52,6 +53,8 @@ std::atomic<bool> g_in{false};
 SRWLOCK g_lock = SRWLOCK_INIT;
 std::vector<uint32_t> g_favs;  // in the order they were marked
 bool g_changed = false;        // not in the save yet
+std::vector<uint32_t> g_pressed;  // the cars the player marked or unmarked that the file does not know of yet
+bool g_byFile = false;         // the save can't have them: g_favs are the file's, of all saves
 bool g_unread = false;         // script only: this save's favourites could not be read
 
 // The page as it was last filled: the game's scripts run one after the other, so these need no lock.
@@ -153,7 +156,7 @@ void star(uint64_t row, bool on) {
 void forget() {
     AcquireSRWLockExclusive(&g_lock);
     std::vector<uint32_t> left = fr::present(g_favs, g_registered);
-    if (left != g_favs) g_favs.swap(left), g_changed = true;
+    if (!g_byFile && left != g_favs) g_favs.swap(left), g_changed = true;
     ReleaseSRWLockExclusive(&g_lock);
 }
 
@@ -365,28 +368,78 @@ const vise_gameui_api_v1* saves() {
     return &api;
 }
 
+// The file: written with every change, read when the save has nothing of ours or can't be asked. The save goes before it.
+constexpr wchar_t kFile[] = L"\\ViceGarage-favorites.txt";
+std::vector<uint32_t> g_file;  // script only
+bool g_fileRead = false;       // it was read, or is not there: only then is it written
+void readFile() {
+    if (g_fileRead || settings::folder().empty()) return;
+    HANDLE h = CreateFileW((settings::folder() + kFile).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return void(g_fileRead = GetLastError() == ERROR_FILE_NOT_FOUND);
+    std::string text(1 << 16, '\0');
+    DWORD got = 0;
+    if (ReadFile(h, text.data(), static_cast<DWORD>(text.size()), &got, nullptr)) text.resize(got), g_file = fr::fileRead(text), g_fileRead = true;
+    CloseHandle(h);
+}
+void writeFile() {  // whole or not at all
+    const std::wstring to = settings::folder() + kFile, fresh = to + L".new";
+    const std::string text = fr::fileText(g_file);
+    HANDLE h = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD put = 0;
+    const bool whole = h != INVALID_HANDLE_VALUE && WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &put, nullptr) && put == text.size();
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (!whole || !MoveFileExW(fresh.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) game::logf("the favourites could not be written to their file");
+}
+void fileFollows() {
+    if (!g_fileRead) return;
+    AcquireSRWLockExclusive(&g_lock);
+    const std::vector<uint32_t> pressed = std::move(g_pressed), now = g_favs;
+    g_pressed.clear();
+    ReleaseSRWLockExclusive(&g_lock);
+    if (pressed.empty()) return;
+    fr::follow(g_file, pressed, now);
+    writeFile();
+}
+// VISE has nothing for us: the favourites are the file's.
+void byFile() {
+    if (!g_fileRead) return;
+    AcquireSRWLockExclusive(&g_lock);
+    if (!g_byFile) g_byFile = true, g_favs = g_file, g_changed = false;
+    const size_t n = g_favs.size();
+    ReleaseSRWLockExclusive(&g_lock);
+    static bool said = false;
+    if (!said) said = true, game::logf("favourites are kept in ViceGarage-favorites.txt: %zu there", n);
+}
+
 void store() {
+    readFile();
+    fileFollows();
     static uint64_t known = ~0ull;
     static int said = 0;  // what the log was told last: 1 no such VISE, 2 not read, 3 not written
     const auto say = [&](int what, const char* text) {
         if (said != what) said = what, game::logf("%s", text);
     };
     const vise_gameui_api_v1* api = saves();
-    if (!api) return say(1, "favourites are not kept in the save: this VISE has no data of mods in saves");
+    if (!api) return say(1, "favourites are not kept in the save: this VISE has no data of mods in saves"), byFile();
     char blob[4096];
     uint64_t generation = 0;
     uint32_t size = 0;
     int32_t present = 0;
-    if (api->save_data_get(api->ctx, kName, &generation, blob, sizeof(blob), &size, &present) != VISE_OK) return say(2, "favourites are not kept in the save: VISE can't read them");
+    if (api->save_data_get(api->ctx, kName, &generation, blob, sizeof(blob), &size, &present) != VISE_OK) return say(2, "favourites are not kept in the save: VISE can't read them"), byFile();
     if (generation != known) {  // another save was loaded: its favourites, or none
         known = generation;
-        std::vector<uint32_t> f = present > 0 ? fr::unpack(blob, size) : std::vector<uint32_t>();
+        std::vector<uint32_t> f = present > 0 ? fr::unpack(blob, size) : g_file;  // a save without any of ours: the file's, as after playing where only that works
+        if (f.size() > fr::kRoom) f.resize(fr::kRoom);  // more don't fit into a save
         const size_t n = f.size();
-        AcquireSRWLockExclusive(&g_lock);
-        g_favs.swap(f), g_changed = false;
-        ReleaseSRWLockExclusive(&g_lock);
         g_unread = present < 0;
-        if (g_unread) say(2, "the favourites of this save were not read, and none are kept in it: VISE was asked too late");
+        AcquireSRWLockExclusive(&g_lock);
+        g_favs.swap(f), g_changed = present == 0 && n, g_byFile = g_unread;
+        ReleaseSRWLockExclusive(&g_lock);
+        if (const size_t had = g_file.size(); present > 0 && g_fileRead) {  // for where the save can't be asked
+            fr::follow(g_file, g_favs, g_favs);
+            if (g_file.size() != had) writeFile();
+        }
+        if (g_unread) say(2, "the favourites of this save were not read, and none are kept in it: VISE was asked too late. The file has them");
         else if (n) game::logf("%zu favourites in this save", n), said = 0;
         return;
     }
@@ -471,7 +524,7 @@ bool message(uint32_t* out) {
         return false;
     }
     AcquireSRWLockExclusive(&g_lock);
-    fr::toggle(g_favs, g_lineOf), g_changed = true;
+    fr::toggle(g_favs, g_lineOf), g_changed = true, g_pressed.push_back(g_lineOf);
     ReleaseSRWLockExclusive(&g_lock);
     lineFor(g_lineOf);
     live();
