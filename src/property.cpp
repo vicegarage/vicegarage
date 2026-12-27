@@ -179,33 +179,37 @@ void setList(uint8_t* where, void* list, int n) { publish(where, where + 8, list
 bool layoutSlots(uint8_t* layout) {
     List l;
     if (!copy(&l, layout + 0x18, sizeof(l)) || !l.count) return false;
-    if (l.count >= rules::kSpots) return true;
+    if (l.count > rules::kMostSlots) return false;
     auto* slots = reinterpret_cast<Slot*>(memory((l.count + size_t(rules::kSpots)) * sizeof(Slot)));
     if (!slots) return false;
     if (!copy(slots, l.at, l.count * sizeof(Slot))) return release(slots), false;
     // What is there stays, also what is not ours: ViceGarageBoats' berths, when it came first.
     int n = l.count, missing[rules::kSpots];
-    uint32_t names[rules::kSpots];
+    std::vector<uint32_t> names(l.count);
     for (int i = 0; i < n; i++) names[i] = slots[i].name;
-    for (int i = 0, more = rules::missingSlots(names, n, missing); i < more; i++) slots[n++] = {rules::spotName(missing[i]), 1, 0xFFFFFFFF};
+    const int more = rules::missingSlots(names.data(), n, missing);
+    if (!more) return release(slots), true;
+    for (int i = 0; i < more; i++) slots[n++] = {rules::spotName(missing[i]), 1, 0xFFFFFFFF};
     std::sort(slots, slots + n, [](const Slot& a, const Slot& b) { return a.name < b.name; });
     setList(layout + 0x18, slots, n);
     return true;
 }
 
 bool priceSlots(uint8_t* row) {
-    uint8_t* entry = memory(0x30 + 2 * rules::kSpots * sizeof(PriceSlot));  // at most as many of others as of ours
+    uint32_t had;  // 2, or more when another mod came first
+    if (!copy(&had, at<uint8_t*>(row + 0x20) + 0x10, 4) || had < 2 || had > static_cast<uint32_t>(rules::kMostSlots)) return false;
+    uint8_t* entry = memory(0x30 + (had + size_t(rules::kSpots)) * sizeof(PriceSlot));
     if (!entry) return false;
     List l;
     auto* slots = reinterpret_cast<PriceSlot*>(entry + 0x30);
     if (!copy(entry, at<void*>(row + 0x20), 0x30) || at<uint32_t>(entry) != kSlotItem || !copy(&l.at, entry + 0x18, 8)) return release(entry), false;
-    const uint32_t had = at<uint32_t>(entry + 0x10);  // 2, or more when another mod came first
-    if (had >= static_cast<uint32_t>(rules::kSpots)) return release(entry), true;
-    if (had < 2 || !copy(slots, l.at, had * sizeof(PriceSlot))) return release(entry), false;
+    if (at<uint32_t>(entry + 0x10) != had || !copy(slots, l.at, had * sizeof(PriceSlot))) return release(entry), false;
     int n = static_cast<int>(had), missing[rules::kSpots];
-    uint32_t names[rules::kSpots];
+    std::vector<uint32_t> names(had);
     for (int i = 0; i < n; i++) names[i] = slots[i].name;
-    for (int i = 0, more = rules::missingSlots(names, n, missing); i < more; i++) slots[n++] = {rules::spotName(missing[i]) ^ kSlotItem, rules::spotName(missing[i]), 0, 1, {}};
+    const int more = rules::missingSlots(names.data(), n, missing);
+    if (!more) return release(entry), true;
+    for (int i = 0; i < more; i++) slots[n++] = {rules::spotName(missing[i]) ^ kSlotItem, rules::spotName(missing[i]), 0, 1, {}};
     std::sort(slots, slots + n, [](const PriceSlot& a, const PriceSlot& b) { return a.hash < b.hash; });
     at<uint32_t>(entry + 0x10) = at<uint32_t>(entry + 0x14) = static_cast<uint32_t>(n);
     at<void*>(entry + 0x18) = slots;
@@ -214,28 +218,31 @@ bool priceSlots(uint8_t* row) {
 }
 
 int g_cars;  // layouts of cars that fit our slots
-bool carSlots(const uint8_t* rows, int n, uint32_t stride) {
-    constexpr int kMost = 64;
+// Another mod's garages can have given the cars many more slots than the game's 20 (B-091): theirs stay, ours come in between.
+const char* carSlots(const uint8_t* rows, int n, uint32_t stride) {
     std::vector<uint8_t*> layouts;
     for (int i = 0; i < n; i++) layouts.push_back(*reinterpret_cast<uint8_t* const*>(rows + size_t(i) * stride + 8));
     std::sort(layouts.begin(), layouts.end());
     layouts.erase(std::unique(layouts.begin(), layouts.end()), layouts.end());
-    auto* out = reinterpret_cast<uint32_t*>(memory(layouts.size() * (kMost + rules::kSpots) * 4));
-    if (!out) return false;
+    struct More { uint8_t* layout; size_t from; int count; };
+    std::vector<More> more;
+    std::vector<uint32_t> all, fits, with;
     g_cars = 0;
     for (uint8_t* layout : layouts) {
         List l;
-        uint32_t fits[kMost + rules::kSpots];
-        if (!layout || !copy(&l, layout + 0x28, sizeof(l)) || l.count < rules::kGameSlots || l.count > kMost + rules::kSpots || !copy(fits, l.at, l.count * size_t(4)) ||
-            !rules::fitsCars(fits, l.count)) continue;
+        if (!layout || !copy(&l, layout + 0x28, sizeof(l)) || l.count < rules::kGameSlots || l.count > rules::kMostSlots) continue;
+        fits.resize(l.count), with.resize(l.count + size_t(rules::kSpots));
+        if (!copy(fits.data(), l.at, l.count * size_t(4)) || !rules::fitsCars(fits.data(), l.count)) continue;
         g_cars++;
-        if (l.count > kMost) continue;  // done before: a hot reload
-        if (const int m = rules::addSlots(fits, l.count, out)) {
-            setList(layout + 0x28, out, m);
-            out += m;
-        }
+        if (const int m = rules::addSlots(fits.data(), l.count, with.data())) more.push_back({layout, all.size(), m}), all.insert(all.end(), with.begin(), with.begin() + m);
     }
-    return g_cars > 0;
+    if (!g_cars) return "no car in it has the game's 20 slots";
+    if (more.empty()) return nullptr;  // done before: a hot reload
+    auto* out = reinterpret_cast<uint32_t*>(memory(all.size() * 4));
+    if (!out) return "no memory";
+    memcpy(out, all.data(), all.size() * 4);
+    for (const More& m : more) setList(m.layout + 0x28, out + m.from, m.count);
+    return nullptr;
 }
 
 // Another mod that adds garages can put its own, shorter list of slots back when both start at the same moment.
@@ -244,11 +251,13 @@ void slotsStill(int i, uint8_t* rows, int n, uint32_t stride) {
     if (g >= 0) i == kPrices ? priceSlots(rows + size_t(g) * stride) : layoutSlots(at<uint8_t*>(rows + size_t(g) * stride + 8));
 }
 
-bool moreSlots(int i, uint8_t* rows, int n, uint32_t stride) {
+// Null: done. Otherwise what is not as expected.
+const char* moreSlots(int i, uint8_t* rows, int n, uint32_t stride) {
     const int g = rules::find(rows, n, stride, kSlotItem, kSlotItem).src;
-    if (g < 0) return false;
+    if (g < 0) return "without the slots of a two-car garage";
     uint8_t* row = rows + size_t(g) * stride;
-    return i == kPrices ? priceSlots(row) : layoutSlots(at<uint8_t*>(row + 8)) && carSlots(rows, n, stride);
+    if (!(i == kPrices ? priceSlots(row) : layoutSlots(at<uint8_t*>(row + 8)))) return "the slots of a two-car garage are not as expected";
+    return i == kPrices ? nullptr : carSlots(rows, n, stride);
 }
 
 rules::Settled g_settled[kPlaces];  // only the thread that keeps our rows in asks these
@@ -294,7 +303,8 @@ bool add(int i, bool sure = false) {
     if (!p.sorted || p.src < 0 || n[0] < t.expect)  // still loading, or not the table we know
         return release(a), no(!p.sorted ? "not in order" : p.src < 0 ? "without the garage ours is made from" : "shorter than the game's own");
 
-    if ((i == kItems || i == kPrices) && !tower && !moreSlots(i, a, n[0], t.stride)) return release(a), no("its garages or cars are not as expected");
+    if ((i == kItems || i == kPrices) && !tower)
+        if (const char* why = moreSlots(i, a, n[0], t.stride)) return release(a), no(why);
     uint8_t like[0x90], shown[0x90], row[0x90];
     memcpy(like, a + size_t(p.src) * t.stride, t.stride);
     if (t.inPlace) {  // what the realty app shows of a place, from a garage it sells

@@ -18,6 +18,7 @@ int swapKeys(uint8_t* p, size_t bytes, const Swap* s, int count);
 uint32_t spotName(int i);  // the game's name hash of "slotid_vehicle_<i>"; its own data goes from 0 to 19
 constexpr int kSpots = 118;  // per garage. The game puts cars out for one garage at a time, so the car park is one
 constexpr int kGameSlots = 20;  // the slots for cars the game has
+constexpr int kMostSlots = 4096;  // a longer list than this is no list of slots
 // A sorted list of the slots something fits in: all the game's car slots among them? Then this adds ours, up to kSpots. out
 // needs room for n + kSpots; the new length comes back, or 0 when ours are in already.
 bool fitsCars(const uint32_t* list, int n);
