@@ -17,6 +17,7 @@
 #include "looks.h"
 #include "lost_follow.h"
 #include "lots.h"
+#include "owned.h"
 #include "property.h"
 #include "records.h"
 #include "saves.h"
@@ -44,10 +45,21 @@ size_t g_turn = 0;
 lost_texts::Count g_missing;
 std::string g_said;
 bool g_news = false;
+std::vector<car_looks::Kept> g_lists;  // the last ones, newest first
+std::string g_noted;                   // the list as last put among them
+uint32_t g_since = 0;                  // this play's own
+bool g_had = false;                    // the save had a list
+bool g_hand = false;                   // the save can't tell what is missing: the player picks a list
+ULONGLONG g_asks = 0;                  // since when VISE has had no answer about this save
+std::vector<Earlier> g_earlier;
+std::vector<lost::List> g_earlierLists;
+std::vector<uint32_t> g_now;           // the numbers of all vehicles there are
 bool g_tell = false;      // the message is due, once the player can see it
 ULONGLONG g_seesFrom = 0;
 struct Bringing {
     bool on = false, planned = false;
+    lost::List list;      // what is to come back has missing = true
+    uint8_t lostLots = 0;
     int cars = 0, lots = 0, failed = 0, noSpace = 0;
     bool tried[kLots] = {};
     ULONGLONG until = 0;  // a lot just given gets its spaces a moment later
@@ -60,6 +72,7 @@ struct Bringing {
 // ---- shared with the mod's own thread ----
 SRWLOCK g_lock = SRWLOCK_INIT;
 std::vector<car_looks::Entry> g_read;  // what the file had
+std::vector<car_looks::Kept> g_readLists;
 std::string g_write;                   // what it is to have
 std::atomic<bool> g_isRead{false}, g_taken{false}, g_toWrite{false};
 
@@ -89,6 +102,7 @@ bool sync() {
     lost::List l;
     const lost::Got got = known ? lost::unpack(bytes, n, l) : lost::Got::nothing;
     g_follow.loaded(got, l);
+    g_hand = got == lost::Got::broken, g_had = got == lost::Got::good;
     if (got == lost::Got::good) game::logf("this save's list has %d cars", static_cast<int>(l.things.size()));
     else if (!known) game::logf("this save's list of cars was not read: it stays as it is");
     else if (got != lost::Got::nothing) game::logf("this save's list of cars is %s", got == lost::Got::newer ? "from a newer version: it stays as it is" : "damaged: a new one is begun");
@@ -117,6 +131,12 @@ uint32_t lookSum(uint8_t* base, const garages::Kept& c, bool now, bool& changed)
     changed |= car_looks::note(g_looks, std::move(e));
     return w.sum;
 }
+void writeFile() {
+    std::string t = car_looks::write(g_looks, g_lists);
+    AcquireSRWLockExclusive(&g_lock);
+    g_write = std::move(t), g_toWrite = true;
+    ReleaseSRWLockExclusive(&g_lock);
+}
 bool look(uint8_t* base, const Lots& l, lost::Seen& s) {
     static std::vector<garages::Kept> cars;
     if (!garages::kept(base, cars, s.others)) return false;
@@ -131,13 +151,39 @@ bool look(uint8_t* base, const Lots& l, lost::Seen& s) {
     g_turn = cars.empty() ? 0 : (g_turn + 1) % cars.size();
     for (int g = 0; g < kLots; g++) s.owned |= static_cast<uint8_t>(l.owned[g] << g);
     s.homes = static_cast<uint8_t>(l.home);
-    if (changed) {
-        std::string t = car_looks::write(g_looks);
-        AcquireSRWLockExclusive(&g_lock);
-        g_write = std::move(t), g_toWrite = true;
-        ReleaseSRWLockExclusive(&g_lock);
-    }
+    g_now = s.others;
+    for (const lost::Thing& t : s.things) g_now.push_back(t.number);
+    if (changed) writeFile();
     return true;
+}
+
+std::string dateOf(uint32_t when) {
+    constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const uint64_t t = (when + 11644473600ull) * 10000000;
+    const FILETIME f{static_cast<DWORD>(t), static_cast<DWORD>(t >> 32)};
+    SYSTEMTIME u, s;
+    char b[40] = "";
+    if (FileTimeToSystemTime(&f, &u) && SystemTimeToTzSpecificLocalTime(nullptr, &u, &s))
+        snprintf(b, sizeof(b), "%d %s %d, %02d:%02d", s.wDay, kMonths[(s.wMonth + 11) % 12], s.wYear, s.wHour, s.wMinute);
+    return b;
+}
+std::string withCommas(uint64_t n) {
+    std::string t = std::to_string(n);
+    for (int i = static_cast<int>(t.size()) - 3; i > 0; i -= 3) t.insert(i, ",");
+    return t;
+}
+// The list as it is now goes into the file too.
+void noteList(uint8_t* base) {
+    if (!g_follow.settled()) return;
+    const std::string all = lost::pack(g_follow.list());
+    if (all == g_noted) return;
+    lost::List before;
+    // a new game from the pause menu is another story, without a load in between
+    if (!g_since || (lost::unpack(g_noted.data(), g_noted.size(), before) == lost::Got::good && lost::fits(before, 255, g_now) == lost::Fit::no)) g_since = clock();
+    static owned::Money money;
+    car_looks::note(g_lists, {g_since, clock(), owned::money(base, money) ? money.dollars : 0, all});
+    g_noted = all;
+    writeFile();
 }
 
 const car_looks::Entry* entryOf(uint8_t* base, const lost::Thing& t) { return garages::canBring(base, t.model) ? car_looks::find(g_looks, t.number, t.look) : nullptr; }
@@ -154,6 +200,30 @@ void count(uint8_t* base) {
     }
     if (!(c == g_missing)) g_missing = std::move(c), g_news = true;
 }
+// The lists of the file that this save could have its cars back from.
+void findEarlier(uint8_t* base, const lost::Seen& s) {
+    std::vector<Earlier> found;
+    std::vector<lost::List> lists;
+    if (g_hand && g_follow.settled())
+        for (const car_looks::Kept& k : g_lists) {
+            lost::List l;
+            if (k.since == g_since || lost::unpack(k.list.data(), k.list.size(), l) != lost::Got::good || lost::fits(l, s.homes, g_now) == lost::Fit::no) continue;
+            Earlier e;
+            for (lost::Thing& t : l.things) t.missing = false;
+            for (int g = 0; g < kLots; g++)
+                if ((l.owned & ~s.owned) >> g & 1) e.missing.lots++, e.missing.names.push_back(kAll[g].name);
+            for (const int i : lost::missing(l, g_now)) {
+                if (!entryOf(base, l.things[i])) { e.missing.unknown++; continue; }
+                l.things[i].missing = true, e.missing.cars++, e.missing.names.push_back(garages::nameOf(l.things[i].model));
+            }
+            if (!e.missing.any()) continue;
+            e.when = dateOf(k.when), e.what = lost_texts::number(static_cast<int>(l.things.size()), "car", "cars") + ", $" + withCommas(k.dollars);
+            found.push_back(std::move(e)), lists.push_back(std::move(l));
+        }
+    const bool same = found.size() == g_earlier.size() && std::equal(found.begin(), found.end(), g_earlier.begin(), [](const Earlier& a, const Earlier& b) { return a.when == b.when && a.what == b.what && a.missing == b.missing; });
+    g_earlierLists = std::move(lists);
+    if (!same) g_earlier = std::move(found), g_news = true;
+}
 void say(std::string s) { g_said = std::move(s), g_news = true; }
 
 // Whether the player has been seeing the game for a moment, and not the picture shown while a save loads.
@@ -169,7 +239,7 @@ void bringNext(uint8_t* base, const Lots& l) {
     Bringing& b = g_bring;
     const ULONGLONG now = GetTickCount64();
     for (int g = 0; g < kLots; g++) {
-        if (!(g_follow.lostOwned() >> g & 1) || b.tried[g] || l.owns(g)) continue;
+        if (!(b.lostLots >> g & 1) || b.tried[g] || l.owns(g)) continue;
         const int given = l.give(g);
         if (!given) return;
         b.tried[g] = true, b.lots += given > 0, b.until = now + 5000;
@@ -183,7 +253,7 @@ void bringNext(uint8_t* base, const Lots& l) {
         for (int g = 0; g < kLots; g++)
             if (b.tried[g] && l.owns(g) && !save.garage(kAll[g].item) && now < b.until) return;
         b.from.garages = save.garages;
-        for (const lost::Thing& t : g_follow.list().things) {
+        for (const lost::Thing& t : b.list.things) {
             const car_looks::Entry* e = t.missing ? entryOf(base, t) : nullptr;
             if (!e) continue;
             garages::Car c;
@@ -232,11 +302,12 @@ void disk() {
             fclose(f);
         }
         std::vector<car_looks::Entry> all;
-        const bool good = !there || car_looks::read(text, all);
+        std::vector<car_looks::Kept> lists;
+        const bool good = !there || car_looks::read(text, all, &lists);
         if (!good) MoveFileExW(file.c_str(), (file + L".before").c_str(), MOVEFILE_REPLACE_EXISTING);
         if (there) game::logf(good ? "the looks of %d cars are in the file" : "the file with the cars' looks is damaged: it is set aside, and a new one is begun", static_cast<int>(all.size()));
         AcquireSRWLockExclusive(&g_lock);
-        g_read = std::move(all);
+        g_read = std::move(all), g_readLists = std::move(lists);
         ReleaseSRWLockExclusive(&g_lock);
         g_isRead = true;
     }
@@ -257,13 +328,13 @@ void disk() {
     if (!told) told = true, game::logf("the cars' looks could not be written to their file");
 }
 
-void saveLoaded() { g_next = 0, g_bring = {}, g_was.clear(), g_missing = {}, g_said.clear(), g_news = true, g_tell = false, g_seesFrom = 0; }
+void saveLoaded() { g_next = 0, g_bring = {}, g_was.clear(), g_missing = {}, g_said.clear(), g_news = true, g_tell = false, g_seesFrom = 0, g_hand = false, g_asks = 0, g_since = 0, g_noted.clear(), g_earlier.clear(), g_earlierLists.clear(); }
 
 void frame(uint8_t* base, const Lots& l) {
     if (!g_isRead) return;
     if (!g_taken) {
         AcquireSRWLockExclusive(&g_lock);
-        g_looks = std::move(g_read);
+        g_looks = std::move(g_read), g_lists = std::move(g_readLists);
         ReleaseSRWLockExclusive(&g_lock);
         g_taken = true;
     }
@@ -272,7 +343,14 @@ void frame(uint8_t* base, const Lots& l) {
     if (now < g_next || l.home <= 0) return;  // before the first home with a lot there is nothing a save could lose by the mod
     g_next = now + 500;
     lost::Seen s;
-    if (!sync() || !look(base, l, s)) return;
+    if (sync()) {
+        g_asks = 0;
+    } else {  // in Tequila's native mode it never answers
+        if (!g_asks) g_asks = now;
+        if (now - g_asks < 10000) return;
+        if (!g_hand) g_hand = true, g_known = false, g_generation = ~0ull, g_follow.loaded(lost::Got::nothing, {}), game::logf("VISE can't keep the list of the cars in this save: the last ones are in the file, to pick from");
+    }
+    if (!look(base, l, s)) return;
     if (g_follow.see(now, s) == lost::Follow::Say::missing) g_tell = true;
     count(base);
     if (g_tell && !g_missing.any()) g_tell = false;
@@ -280,7 +358,8 @@ void frame(uint8_t* base, const Lots& l) {
         const std::string t = lost_texts::message(g_missing);
         g_tell = false, game::logf("%s", t.c_str()), host::notify(t.c_str());
     }
-    store();
+    if (g_follow.settled() && g_follow.fit() == lost::Fit::unsure && g_had) g_hand = true;
+    store(), noteList(base), findEarlier(base, s);
 }
 
 bool news() { return std::exchange(g_news, false); }
@@ -290,7 +369,13 @@ std::string said() { return std::exchange(g_said, {}); }
 void bring() {
     if (g_bring.on || !g_missing.can()) return;
     game::logf("%s", lost_texts::label(g_missing).c_str());
-    g_bring = {}, g_bring.on = true, say("Bringing them back...");
+    g_bring = {}, g_bring.on = true, g_bring.list = g_follow.list(), g_bring.lostLots = g_follow.lostOwned(), say("Bringing them back...");
+}
+const std::vector<Earlier>& earlier() { return g_earlier; }
+void bringEarlier(size_t which) {
+    if (g_bring.on || which >= g_earlier.size() || !g_earlier[which].missing.can()) return;
+    game::logf("%s, from the list of %s", lost_texts::label(g_earlier[which].missing).c_str(), g_earlier[which].when.c_str());
+    g_bring = {}, g_bring.on = true, g_bring.list = g_earlierLists[which], g_bring.lostLots = g_bring.list.owned, say("Bringing them back...");
 }
 void forget() {
     if (g_bring.on || !g_missing.any()) return;

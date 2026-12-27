@@ -74,6 +74,8 @@ void look(uint8_t* base) {
     car_pages::Lost& l = g.backup.lost = {};
     if (lost_cars::bringing()) l.label = "Bringing them back...", l.note = "One moment.";
     else if (c.any()) l.label = lost_texts::label(c), l.note = lost_texts::note(c), l.ask = c.can() ? lost_texts::ask(c) : "", l.forget = lost_texts::forget(c);
+    if (!lost_cars::bringing())
+        for (const lost_cars::Earlier& e : lost_cars::earlier()) l.earlier.push_back({e.when, e.what, lost_texts::note(e.missing), e.missing.can() ? lost_texts::ask(e.missing) : ""});
     garages::read(base, g.view);
     g.backup.restore = g.backup.wrong.empty() && !g.file.view.cars.empty() ? garages::restore(g.view, g.file.view) : garages::Restore{};
     g.pages.check(g.view);
@@ -265,6 +267,11 @@ void tick(uint8_t* base) {
     }
     g.doing = g.pages.press(g.view, g.backup, p.row, p.key, false);
     if (g.doing.what == Do::bringLost) return g.doing = {}, lost_cars::bring();
+    if (g.doing.what == Do::bringEarlier) {
+        const size_t which = g.doing.number;
+        g.doing = {}, lost_cars::bringEarlier(which);
+        return look(base), show();
+    }
     if (g.doing.what == Do::forgetLost) return g.doing = {}, lost_cars::forget();
     if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
     if (g.doing.what == Do::move) say("Moving...");

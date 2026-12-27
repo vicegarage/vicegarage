@@ -69,7 +69,18 @@ inline uint64_t textSum(const std::string& s) {  // line ends don't count: an ed
 }
 }  // namespace detail
 
-inline std::string write(const std::vector<Entry>& all) {
+// A list of the cars (lost_rules.h, packed) as it was at some time, for where a save can't keep its own. since: the play it is of, from one load to the next.
+struct Kept { uint32_t since = 0, when = 0; uint64_t dollars = 0; std::string list; };
+constexpr size_t kMostLists = 10;
+// The list as it is now. The play before keeps its own; the same list twice is of no use, the older one goes.
+inline void note(std::vector<Kept>& all, Kept k) {
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const Kept& o) { return o.since == k.since || o.list == k.list; }), all.end());
+    all.push_back(std::move(k));
+    std::stable_sort(all.begin(), all.end(), [](const Kept& a, const Kept& b) { return a.when > b.when; });
+    if (all.size() > kMostLists) all.resize(kMostLists);
+}
+
+inline std::string write(const std::vector<Entry>& all, const std::vector<Kept>& lists = {}) {
     std::string t = std::string(detail::kHead) + "\r\n";
     char b[240];
     for (const Entry& e : all) {
@@ -84,12 +95,18 @@ inline std::string write(const std::vector<Entry>& all) {
         for (const char c : e.name) t += static_cast<uint8_t>(c) < 0x20 ? ' ' : c;
         t += "\r\n";
     }
+    for (const Kept& k : lists) {
+        snprintf(b, sizeof(b), "list %08X %08X %llX ", k.since, k.when, static_cast<unsigned long long>(k.dollars)), t += b;
+        for (const char c : k.list) snprintf(b, sizeof(b), "%02X", static_cast<uint8_t>(c)), t += b;
+        t += "\r\n";
+    }
     snprintf(b, sizeof(b), "end %X %016llX\r\n", static_cast<unsigned>(all.size()), static_cast<unsigned long long>(detail::textSum(t)));
     return t + b;
 }
 // False: it is not whole, or from another version; out is empty then.
-inline bool read(const std::string& text, std::vector<Entry>& out) {
+inline bool read(const std::string& text, std::vector<Entry>& out, std::vector<Kept>* lists = nullptr) {
     out.clear();
+    if (lists) lists->clear();
     if (text.compare(0, sizeof(detail::kHead) - 1, detail::kHead)) return false;
     const size_t end = text.rfind("\nend ");
     unsigned n = 0;
@@ -101,6 +118,15 @@ inline bool read(const std::string& text, std::vector<Entry>& out) {
         std::string line = text.substr(from, to - from);
         from = to + 1;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (lists && !line.compare(0, 5, "list ")) {
+            Kept k;
+            unsigned long long dollars = 0;
+            int at = 0;
+            if (sscanf_s(line.c_str(), "list %X %X %llX %n", &k.since, &k.when, &dollars, &at) != 3 || !at) continue;
+            k.dollars = dollars;
+            for (size_t i = at; i + 1 < line.size(); i += 2) k.list += static_cast<char>(strtoul(line.substr(i, 2).c_str(), nullptr, 16));
+            lists->push_back(std::move(k));
+        }
         if (line.compare(0, 4, "car ")) continue;
         const char* p = line.c_str() + 4;
         bool ok = true;

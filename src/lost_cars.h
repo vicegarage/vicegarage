@@ -2,6 +2,8 @@
 // load the two are compared with what the game has, and what is missing is offered in the app's Cars tab. Nothing comes back without the player's yes.
 #pragma once
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "lost_texts.h"
 
@@ -23,6 +25,10 @@ const lost_texts::Count& missing();
 bool bringing();
 std::string said();  // how the last press went, once
 void bring();
+// Lists from the file that have cars this save does not: only where the save can't keep its own list (Tequila's native mode) or has a damaged one.
+struct Earlier { std::string when, what; lost_texts::Count missing; };
+const std::vector<Earlier>& earlier();
+void bringEarlier(size_t which);
 void forget();
 
 }  // namespace lost_cars
