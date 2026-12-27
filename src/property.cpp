@@ -18,6 +18,7 @@
 #include "listing.h"
 #include "icons.h"
 #include "impound.h"
+#include "lost_cars.h"
 #include "lots.h"
 #include "names.h"
 #include "family.h"
@@ -1005,7 +1006,7 @@ DWORD WINAPI keepRows(void* module) {
                     if (!ours(i)) game::logf("the garage is off for now: the game's table of %s can't be used: %s (%d rows, the game's own has %d)", kTables[i].name, g_why[i] ? g_why[i] : "?", g_count[i], kTables[i].expect);
             }
             settings::save();
-            cars::disk();
+            cars::disk(), lost_cars::disk();
             Sleep(5);
         }
         settings::save();
@@ -1115,6 +1116,12 @@ bool giveLot(int g) {
     const bool ok = ownsLot(g);
     game::logf("the lot by home %d given: %s (status %d)", kAll[g].home, ok ? "yes" : "NO", status);
     return ok;
+}
+
+// For lost_cars.h: a lot the save has lost, for nothing as it was paid for once.
+int giveBack(int g) {
+    const Can can = canGive();
+    return can == Can::soon ? 0 : can == Can::yes && giveLot(g) ? 1 : -1;
 }
 
 void where(uint64_t player, uint64_t half, float& x, float& y) {
@@ -1442,6 +1449,7 @@ bool supported() { return host::gameBuild() == kBuild; }
 
 bool start() {
     if (supported()) guardSaves();  // before anything that can take time
+    lost_cars::start();
     g_keeper = thread(keepRows);
     return g_keeper != nullptr;
 }
@@ -1499,13 +1507,18 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
-            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded();
+            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded(), lost_cars::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
         at.letGo();
         taken.look(now);
-        if (gate.settled()) cars::tick(g_base);
+        if (gate.settled()) {
+            bool own[kLots];
+            for (int g = 0; g < kLots; g++) own[g] = g_owned[g];
+            if (homeWas > 0) lost_cars::frame(g_base, {own, homeWas, ownsLot, giveBack});  // homeWas is only known once what is owned is
+            cars::tick(g_base);
+        }
         if (now < look) continue;
         look = now + 500;
         uint64_t half = 0;  // a handle is two values

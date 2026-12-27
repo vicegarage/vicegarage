@@ -67,6 +67,18 @@ void restoreRow(Row& r, const Backup& b) {
     put(r.ask, "Bring back %d car%s? This save doesn't have %s. Your other cars stay as they are.", n, s(n), n == 1 ? "it" : "them");
 }
 
+int lostRows(const Lost& l, Row* out) {
+    if (!l.rows()) return 0;
+    Row& r = blank(out[0]);
+    put(r.label, "%s", l.label.c_str()), put(r.note, "%s", l.note.c_str());
+    if (!l.ask.empty()) r.does = family::kCanSelect, put(r.select, "bring them back"), put(r.ask, "%s", l.ask.c_str());
+    if (l.rows() == 1) return 1;
+    Row& f = blank(out[1]);
+    put(f.label, "Forget them"), put(f.note, "For cars and lots you don't want back.");
+    f.does = family::kCanSelect, put(f.select, "forget them"), put(f.ask, "%s", l.forget.c_str());
+    return 2;
+}
+
 }  // namespace
 
 std::string Pages::title(const View& v) const {
@@ -81,6 +93,7 @@ std::string Pages::title(const View& v) const {
 
 int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
     int n = 0;
+    if (where_ == Where::garages && room > 4) n = lostRows(b.lost, out);
     if (where_ == Where::garages || where_ == Where::toGarage) {
         for (const Garage& g : v.garages) {
             if (n + 3 >= room) break;
@@ -151,11 +164,11 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
             if (v.garages[i].item == item) return static_cast<int>(i);
         return item == kNone ? static_cast<int>(v.garages.size()) : 0;
     };
-    const int garages = static_cast<int>(v.garages.size()), rest = garages + !without(v).empty();
+    const int garages = static_cast<int>(v.garages.size()), rest = garages + !without(v).empty(), lost = b.lost.rows();
     if (key == family::kOpen) return home(), Do{};
     if (key == family::kBack) {
         const int c = v.byNumber(number_);
-        if (where_ == Where::spaces) go(Where::garages, indexOf(garage_));
+        if (where_ == Where::spaces) go(Where::garages, lost + indexOf(garage_));
         else if (where_ == Where::toGarage) go(Where::spaces, c < 0 || v.cars[c].space < 0 ? 0 : v.cars[c].space);
         else if (where_ == Where::toSpace) go(Where::toGarage, indexOf(to_));
         return {};
@@ -163,6 +176,8 @@ Do Pages::press(const View& v, const Backup& b, int row, int key, bool busy) {
     if (key != family::kSelect || busy || row < 0) return {};
     switch (where_) {
         case Where::garages:
+            if (row < lost) return {row ? Do::forgetLost : b.lost.ask.empty() ? Do::nothing : Do::bringLost};
+            row -= lost;
             if (row < garages) garage_ = v.garages[row].item, go(Where::spaces, 0);
             else if (row < rest) garage_ = kNone, go(Where::spaces, 0);
             else if (row == rest && movable(v)) return {Do::backup};

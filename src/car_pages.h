@@ -7,14 +7,20 @@
 
 namespace car_pages {
 
+struct Lost {  // cars a save has lost: the rows above the garages, none when nothing is missing
+    std::string label, note, ask;  // to bring them back; no question: it can't be done
+    std::string forget;            // the question
+    int rows() const { return label.empty() ? 0 : forget.empty() ? 1 : 2; }
+};
 struct Backup {  // the file, as the first page shows it
     std::string when;     // empty: there is none
     std::string wrong;    // why it can't be used
     int cars = 0;
     garages::Restore restore;
+    Lost lost;
 };
 struct Do {
-    enum What { nothing, move, backup, restore } what = nothing;
+    enum What { nothing, move, backup, restore, bringLost, forgetLost } what = nothing;
     uint32_t number = 0;
     garages::Spot to;
 };

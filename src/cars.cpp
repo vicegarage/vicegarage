@@ -15,6 +15,7 @@
 #include "game.h"
 #include "garages.h"
 #include "looks.h"
+#include "lost_cars.h"
 #include "property.h"
 #include "records.h"
 #include "settings.h"
@@ -69,6 +70,10 @@ void show() {
     family::changed(&g_section);
 }
 void look(uint8_t* base) {
+    const lost_texts::Count& c = lost_cars::missing();
+    car_pages::Lost& l = g.backup.lost = {};
+    if (lost_cars::bringing()) l.label = "Bringing them back...", l.note = "One moment.";
+    else if (c.any()) l.label = lost_texts::label(c), l.note = lost_texts::note(c), l.ask = c.can() ? lost_texts::ask(c) : "", l.forget = lost_texts::forget(c);
     garages::read(base, g.view);
     g.backup.restore = g.backup.wrong.empty() && !g.file.view.cars.empty() ? garages::restore(g.view, g.file.view) : garages::Restore{};
     g.pages.check(g.view);
@@ -217,6 +222,11 @@ void disk() {
 }
 
 void tick(uint8_t* base) {
+    if (lost_cars::bringing()) g_presses.clear();  // a press while it is done counts for nothing
+    if (const bool lost = lost_cars::news(); lost && !g.doing.what && !g.writing) {
+        if (const std::string how = lost_cars::said(); !how.empty()) say(how);
+        look(base), show();
+    }
     if (g_presses.empty() && !g.doing.what && !g.writing && !g_news) return;
     if (g.writing) {
         takeFile();
@@ -254,6 +264,8 @@ void tick(uint8_t* base) {
         g_work = true;
     }
     g.doing = g.pages.press(g.view, g.backup, p.row, p.key, false);
+    if (g.doing.what == Do::bringLost) return g.doing = {}, lost_cars::bring();
+    if (g.doing.what == Do::forgetLost) return g.doing = {}, lost_cars::forget();
     if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
     if (g.doing.what == Do::move) say("Moving...");
     show();

@@ -152,6 +152,28 @@ bool read(uint8_t* base, View& out) {
     return true;
 }
 
+bool kept(uint8_t* base, std::vector<Kept>& cars, std::vector<uint32_t>& others) {
+    cars.clear(), others.clear();
+    if (!owned::read(base, g_all)) return false;
+    for (int i = 0; i < g_all.count; i++) {
+        const owned::Vehicle& v = g_all.all[i];
+        uint32_t number = 0;
+        if (!v.look || !rows::copy(&number, v.item + 0x5C, 4) || !number) continue;
+        if (v.inUseBy == kStoryKeepsIt || (v.loose && v.key == kGanado) || !fitsSpace(base, v.key)) {
+            others.push_back(number);
+            continue;
+        }
+        const int space = v.garage && !v.inUse() ? spaceOf(v.slot) : -1;
+        cars.push_back({number, v.key, v.look, space >= 0 ? v.garage : 0, space});
+    }
+    return true;
+}
+std::string nameOf(uint32_t key) { return carName(key); }
+bool canBring(uint8_t* base, uint32_t key) {
+    uint32_t price = 0;
+    return fitsSpace(base, key) && listing::price(key, price);
+}
+
 bool carry(uint8_t* base, const Step& s) {
     if (s.to && takenMeanwhile(base, s.to, s.number)) return game::logf("space %d of %08X is taken", s.to.space + 1, s.to.garage), false;
     static owned::Holder h;
