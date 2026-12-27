@@ -83,7 +83,8 @@ constexpr Hook kTakeOff{0x25F330, 14, 0x91572CA328BBDECDull};  // called, not ho
 
 uint8_t* g_base;
 uint8_t* g_rows[4];      // our longer tables
-uint8_t* g_placesWere;   // the game's own places while ours are in
+uint8_t* g_placesWere;   // the places as they were before ours went in
+uint8_t* g_placesOwn;    // and as we made them then: what is left of ours when another mod that put its own on top takes those off
 uint16_t g_placesWereN[2];
 std::atomic<bool> g_ready{false}, g_hooked{false}, g_off{false};  // off: the player has to know, as cars can be lost
 std::atomic<int> g_loads{0};
@@ -313,7 +314,7 @@ bool add(int i, bool sure = false) {
         m++;
     }
     if (t.inPlace) {
-        g_placesWere = rows;
+        g_placesWere = rows, g_placesOwn = a;
         memcpy(g_placesWereN, n, 4);
     }
     g_rows[i] = a;
@@ -325,13 +326,34 @@ bool add(int i, bool sure = false) {
 // The game's own places back, so it only ever frees its own memory.
 void takePlacesOut() {
     const AddLock lock;
-    if (!g_placesWere || !ours(kPlaces)) return;
-    uint8_t* h = g_base + kTables[kPlaces].global;
+    uint8_t *h = g_base + kTables[kPlaces].global, *rows = nullptr;
+    if (!g_placesWere || !copy(&rows, h, 8) || (rows != g_rows[kPlaces] && rows != g_placesOwn)) return;
     LONG n;
     memcpy(&n, g_placesWereN, 4);
     InterlockedExchange(&at<LONG>(h + 8), n);  // the shorter count first
     InterlockedExchange64(&at<LONG64>(h), reinterpret_cast<LONG64>(g_placesWere));
     g_placesWere = nullptr;
+}
+
+// Another mod that stops, as ViceGarageBoats when it is loaded anew, puts the game's own places back, and ours are gone with its: then the lots' spaces no
+// longer count, until a save is loaded (B-008). So the script looks now and then. Never while the game is without its places.
+std::atomic<bool> g_placesFreed{false};
+void freePlaces() {
+    {
+        const AddLock lock;
+        g_placesFreed = true;
+    }
+    takePlacesOut();
+}
+void keepPlaces() {
+    static ULONGLONG next = 0;
+    if (const ULONGLONG now = GetTickCount64(); now < next || g_placesFreed || ours(kPlaces)) return;
+    else next = now + 100;
+    const AddLock lock;
+    uint16_t before = 0, after = 0;
+    const uint8_t* n = g_base + kTables[kPlaces].global + 8;
+    if (g_placesFreed || !copy(&before, n, 2) || !add(kPlaces) || !copy(&after, n, 2)) return;
+    if (after != before) game::logf("another mod took our places out: they are in again, %d rows instead of %d", after, before);
 }
 
 using Fn = void* (*)(void*, void*, void*, void*);
@@ -341,6 +363,7 @@ void* hkBuild(void* a, void* b, void* c, void* d) {
     copy(&before, g_base + kList + 8, 2);
     const auto places = [] {
         const AddLock lock;
+        g_placesFreed = false;
         if (!ours(kPlaces)) add(kPlaces);
     };
     places();
@@ -366,8 +389,8 @@ void* hkLoad(void* a, void* b, void* c, void* d) {
     }
     return o_load(a, b, c, d);
 }
-void* hkFree(void* a, void* b, void* c, void* d) { takePlacesOut(); g_loads++; return o_free(a, b, c, d); }
-void* hkExit(void* a, void* b, void* c, void* d) { takePlacesOut(); return o_exit(a, b, c, d); }
+void* hkFree(void* a, void* b, void* c, void* d) { freePlaces(); g_loads++; return o_free(a, b, c, d); }
+void* hkExit(void* a, void* b, void* c, void* d) { freePlaces(); return o_exit(a, b, c, d); }
 
 // The game lists a garage's free spots, and its taken ones, with room for 15 each, and writes past the end when there are
 // more. So it goes through ours 15 at a time: meanwhile, on this thread only, the place it looks up has just those spots.
@@ -959,7 +982,7 @@ DWORD WINAPI keepRows(void* module) {
         settings::save();
         g_ready = false;
         giveRowsBack();
-        takePlacesOut();  // VISE takes our hooks out itself, and keeps the module loaded
+        freePlaces();  // for good: the script may still run for a moment. VISE takes our hooks out itself, and keeps the module loaded
     }
     FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
 }
@@ -1430,6 +1453,7 @@ void script() {
     for (;; host::wait(0)) {
         family::keep();
         favourites::keep();
+        keepPlaces();
         if (loads != g_loads) {
             loads = g_loads;
             had = -1, homeWas = 0;
