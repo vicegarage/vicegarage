@@ -9,9 +9,10 @@
 
 namespace garages {
 
-// The player's cars in short, and the numbers of all other vehicles: boats, the story's cars, what goes in no garage. Quick enough for twice a second.
+// The player's cars in short, and the numbers of all other vehicles. others: the story's cars, which every save keeps; known: boats, what goes in no garage, what has
+// no look. Quick enough for twice a second.
 struct Kept { uint32_t number, key, look, garage; int space; };  // space -1: it is out, impounded or in no garage
-bool kept(uint8_t* gameBase, std::vector<Kept>& cars, std::vector<uint32_t>& others);
+bool kept(uint8_t* gameBase, std::vector<Kept>& cars, std::vector<uint32_t>& others, std::vector<uint32_t>& known);
 std::string nameOf(uint32_t key);  // of that kind of car, in the game's language
 bool canBring(uint8_t* gameBase, uint32_t key);
 

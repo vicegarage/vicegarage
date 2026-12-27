@@ -31,7 +31,7 @@ struct List {
 // NOT a final list: the two numbers it knows are what the only two independent stories at hand had in common (105 saves, 2026-12-27). There may be more, so this alone
 // must never decide that something is given back: the homes and the player's yes stand behind it. Another player's save: compare its numbers and add what is shared.
 bool everyStory(uint32_t number);
-// The list's witnesses anew, from the numbers of the vehicles that are not on it. After the list has its things.
+// The list's witnesses anew, from the numbers of the vehicles that are not on it and that a save without the mods keeps. After the list has its things.
 void witness(List&, const std::vector<uint32_t>& others);
 
 // At most kPieces * kPiece bytes. Things over kMost are left out, none of the missing ones before the others.
@@ -40,7 +40,8 @@ enum class Got { nothing, good, broken, newer };  // newer: a later version of t
 Got unpack(const char* from, size_t size, List&);  // empty unless good
 
 // Whether the list is this save's. numbers: of all vehicles the game has anywhere.
-// no: an earlier time, another story or a new game. unsure: there is nothing to tell it by, so nothing is said, and it can only be picked by hand.
+// yes: two numbers match, whatever the homes say (the story takes one away at times); with fewer than two witnesses one is enough, if no home is gone.
+// no: none does, and homes are gone: another story or a new game. unsure: all else. Nothing is said then, and it can only be picked by hand.
 enum class Fit { no, unsure, yes };
 Fit fits(const List&, int homes, const std::vector<uint32_t>& numbers);
 // The things that the game has nowhere, as places in things.

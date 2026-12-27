@@ -226,6 +226,7 @@ void disk() {
 void tick(uint8_t* base) {
     if (lost_cars::bringing()) g_presses.clear();  // a press while it is done counts for nothing
     if (const bool lost = lost_cars::news(); lost && !g.doing.what && !g.writing) {
+        g_presses.clear();  // the rows may be others now than those that were pressed
         if (const std::string how = lost_cars::said(); !how.empty()) say(how);
         look(base), show();
     }

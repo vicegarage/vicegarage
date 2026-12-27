@@ -28,8 +28,9 @@ bool in(const std::vector<uint32_t>& all, uint32_t n) { return std::find(all.beg
 }  // namespace
 
 bool everyStory(uint32_t number) {
-    // The '70 Ganado and another car the story gives (207709B7): the only numbers two players' stories had in common, of 34 and 37 (2026-12-27).
-    constexpr uint32_t kAlways[] = {0, 0x437C95CC, 0xDECCDBD1};
+    // The '70 Ganado, another car the story gives (207709B7), and two cars that come with an edition of the game (the '55 Stanier, the '67 Dominator Buggy): what the
+    // stories of three players had in common, two by two (2026-12-27).
+    constexpr uint32_t kAlways[] = {0, 0x437C95CC, 0xDECCDBD1, 0x58AA0CBE, 0xFBC312FD};
     return std::find(std::begin(kAlways), std::end(kAlways), number) != std::end(kAlways);
 }
 void witness(List& l, const std::vector<uint32_t>& others) {
@@ -86,16 +87,15 @@ Got unpack(const char* from, size_t size, List& l) {
 }
 
 Fit fits(const List& l, int homes, const std::vector<uint32_t>& numbers) {
-    if (homes < l.homes) return Fit::no;
-    bool any = false;  // a witness that says something
-    for (const uint32_t n : l.witnesses) {
-        if (everyStory(n)) continue;
-        if (in(numbers, n)) return Fit::yes;
-        any = true;
-    }
-    for (const Thing& t : l.things)
-        if (!everyStory(t.number) && in(numbers, t.number)) return Fit::yes;
-    return any ? Fit::no : Fit::unsure;
+    std::vector<uint32_t> own;
+    const auto add = [&own](uint32_t n) { if (!everyStory(n) && !in(own, n)) own.push_back(n); };
+    for (const uint32_t n : l.witnesses) add(n);
+    const size_t witnesses = own.size();  // the things don't count here: a loss takes them all
+    for (const Thing& t : l.things) add(t.number);
+    const auto there = std::count_if(own.begin(), own.end(), [&](uint32_t n) { return in(numbers, n); });
+    const bool gone = homes < l.homes;
+    if (there >= 2 || (there == 1 && witnesses < 2 && !gone)) return Fit::yes;
+    return !there && gone ? Fit::no : Fit::unsure;
 }
 std::vector<int> missing(const List& l, const std::vector<uint32_t>& numbers) {
     std::vector<int> out;
