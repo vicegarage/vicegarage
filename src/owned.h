@@ -41,6 +41,8 @@ bool countImpounded(uint8_t* gameBase, int& all, int& impounded);
 // The item that holds a garage's slots, for the player's own property. Its id: where a vehicle is moved to.
 struct Holder { uint32_t idLo = 0, idHi = 0, taken[256] = {}; int count = 0; };
 bool holderOf(uint8_t* gameBase, uint32_t property, Holder& out);
+// Whether it lies in one of that property's spaces, whatever its own record says.
+bool heldIn(const Vehicle&, uint32_t property);
 
 // The character whose inventory that is, as the game writes it into the vehicle he or she uses.
 constexpr uint32_t whoOf(uint32_t inventory) { return inventory == 0xC0000002 ? 0xD058819F : inventory == 0xC0000003 ? 0x072B3FF4 : 0; }
