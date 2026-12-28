@@ -22,6 +22,7 @@
 #include "records.h"
 #include "saves.h"
 #include "settings.h"
+#include "sales.h"
 
 namespace lost_cars {
 namespace {
@@ -52,6 +53,7 @@ bool g_had = false;                    // the save had a list
 bool g_hand = false;                   // the save can't tell what is missing: the player picks a list
 ULONGLONG g_asks = 0;                  // since when VISE has had no answer about this save
 std::vector<Earlier> g_earlier;
+sales::Watch g_sales;
 std::vector<lost::List> g_earlierLists;
 std::vector<uint32_t> g_now;           // the numbers of all vehicles there are
 bool g_again = false;     // the lists of the file are to be looked through anew
@@ -180,7 +182,7 @@ std::string withCommas(uint64_t n) {
 void noteList(uint8_t* base) {
     if (!g_follow.settled()) return;
     const std::string all = lost::pack(g_follow.list());
-    if (all == g_noted) return;
+    if (all == g_noted || (g_follow.list().things.empty() && !g_follow.list().owned)) return;  // ten plays without a car would push the good lists out
     lost::List before;
     // A new game from the pause menu is another story, without a load in between: nothing is there any more of what was.
     bool own = false, still = false;
@@ -208,6 +210,21 @@ void count(uint8_t* base) {
     }
     if (!(c == g_missing)) g_missing = std::move(c), g_news = true;
 }
+// What the player sold is not offered from the older lists either.
+void strikeSold(uint8_t* base, uint64_t now) {
+    bool changed = false;
+    for (const uint32_t n : g_sales.look(now, g_now)) {
+        if (owned::exists(base, n)) continue;
+        for (size_t i = g_lists.size(); i-- > 0;) {
+            bool gone = false;
+            if (!sales::strike(g_lists[i].list, n, gone)) continue;
+            changed = true;
+            if (gone) g_lists.erase(g_lists.begin() + i);
+        }
+    }
+    if (changed) g_again = true, writeFile();
+}
+
 // The lists of the file that this save could have its cars back from.
 void findEarlier(uint8_t* base, const lost::Seen& s) {
     // Only when there is something new: it goes through all lists and looks.
@@ -218,19 +235,23 @@ void findEarlier(uint8_t* base, const lost::Seen& s) {
     was = std::move(is), g_again = false;
     std::vector<Earlier> found;
     std::vector<lost::List> lists;
+    std::vector<std::vector<uint32_t>> shown;
     if (g_hand && g_follow.settled())
         for (const car_looks::Kept& k : g_lists) {
             lost::List l;
             if (k.since == g_since || lost::unpack(k.list.data(), k.list.size(), l) != lost::Got::good || s.homes < l.homes) continue;  // not cars of a later time
             Earlier e;
+            std::vector<uint32_t> back{static_cast<uint32_t>(l.owned & ~s.owned)};
             for (lost::Thing& t : l.things) t.missing = false;
             for (int g = 0; g < kLots; g++)
                 if ((l.owned & ~s.owned) >> g & 1) e.missing.lots++, e.missing.names.push_back(kAll[g].name);
             for (const int i : lost::missing(l, g_now)) {
                 if (!entryOf(base, l.things[i])) { e.missing.unknown++; continue; }
-                l.things[i].missing = true, e.missing.cars++, e.missing.names.push_back(garages::nameOf(l.things[i].model));
+                l.things[i].missing = true, e.missing.cars++, e.missing.names.push_back(garages::nameOf(l.things[i].model)), back.push_back(l.things[i].number);
             }
-            if (!e.missing.any()) continue;
+            std::sort(back.begin() + 1, back.end());
+            if (!e.missing.can() || std::find(shown.begin(), shown.end(), back) != shown.end()) continue;  // nothing to bring back, or the same as a newer list
+            shown.push_back(std::move(back));
             e.when = dateOf(k.when), e.what = lost_texts::number(static_cast<int>(l.things.size()), "car", "cars") + ", $" + withCommas(k.dollars);
             found.push_back(std::move(e)), lists.push_back(std::move(l));
         }
@@ -353,7 +374,7 @@ void disk() {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
-void saveLoaded() { g_next = 0, g_bring = {}, g_was.clear(), g_missing = {}, g_said.clear(), g_news = true, g_tell = false, g_seesFrom = 0, g_hand = false, g_asks = 0, g_since = 0, g_noted.clear(), g_earlier.clear(), g_earlierLists.clear(), g_again = true, g_generation = ~0ull; }
+void saveLoaded() { g_sales.saveLoaded(), g_next = 0, g_bring = {}, g_was.clear(), g_missing = {}, g_said.clear(), g_news = true, g_tell = false, g_seesFrom = 0, g_hand = false, g_asks = 0, g_since = 0, g_noted.clear(), g_earlier.clear(), g_earlierLists.clear(), g_again = true, g_generation = ~0ull; }
 
 void frame(uint8_t* base, const Lots& l) {
     if (!g_isRead) return;
@@ -384,7 +405,7 @@ void frame(uint8_t* base, const Lots& l) {
         g_tell = false, game::logf("%s", t.c_str()), host::notify(t.c_str());
     }
     if (g_follow.settled() && g_follow.fit() == lost::Fit::unsure && g_had) g_hand = true;
-    store(), noteList(base), findEarlier(base, s);
+    store(), noteList(base), strikeSold(base, now), findEarlier(base, s);
 }
 
 bool news() { return std::exchange(g_news, false); }
