@@ -35,6 +35,7 @@ reserved_list::Sold g_sold;
 sales::Watch g_sales;  // the file has those of other saves too: there only what is certainly sold ends
 uint64_t g_generation = ~0ull;  // of the save they were read from, VISE's number
 bool g_loaded = false, g_byFile = false, g_keep = true;  // keep: the save's own could not be read, so they are not written over
+bool g_fresh = false;  // the save has no list of its own yet: what the file has for its cars is taken over
 std::string g_stored;
 ULONGLONG g_next = 0, g_asks = 0;
 bool g_news = false;
@@ -68,7 +69,7 @@ bool sync(ULONGLONG now) {
     }
     g_asks = 0, g_byFile = false;
     if (generation == g_generation) return true;
-    g_generation = generation, g_loaded = true;
+    g_generation = generation, g_loaded = true, g_fresh = !present;
     g_keep = present >= 0 && reserved_list::unpack(bytes, present > 0 ? size : 0, g_all);
     if (!g_keep) g_all.clear(), game::logf(present < 0 ? "the reserved spaces were not read: they stay as they are in the save" : "the save's reserved spaces are damaged, or from a newer version: they stay as they are");
     else if (!g_all.empty()) game::logf("reserved spaces in this save: %d", static_cast<int>(g_all.size()));
@@ -116,20 +117,28 @@ void release(uint32_t number) {
     game::logf("no space is reserved for car %08X any more", number);
 }
 bool news() { return std::exchange(g_news, false); }
-void saveLoaded() { g_all.clear(), g_there.clear(), g_sold.saveLoaded(), g_sales.saveLoaded(), g_generation = ~0ull, g_loaded = g_byFile = false, g_keep = true, g_stored.clear(), g_next = g_asks = 0, g_refused.clear(); }
+void saveLoaded() { g_all.clear(), g_there.clear(), g_sold.saveLoaded(), g_sales.saveLoaded(), g_generation = ~0ull, g_loaded = g_byFile = g_fresh = false, g_keep = true, g_stored.clear(), g_next = g_asks = 0, g_refused.clear(); }
 
 void frame(uint8_t* base) {
     const ULONGLONG now = GetTickCount64();
     if (now < g_next) return;
     g_next = now + 500;
     if (!sync(now)) return;
-    if (g_all.empty()) return store();
+    if (g_all.empty() && !g_fresh) return store();
     static std::vector<garages::Kept> cars;
     static std::vector<uint32_t> others, known;
     if (!garages::kept(base, cars, others, known)) return;
     g_there.assign(others.begin(), others.end()), g_there.insert(g_there.end(), known.begin(), known.end());
     for (const garages::Kept& c : cars) g_there.push_back(c.number);
     const std::vector<uint32_t> sold = g_sales.look(now, g_there);
+    if (g_fresh && g_isRead && !cars.empty()) {
+        AcquireSRWLockShared(&g_lock);
+        const int n = reserved_list::takeOver(g_all, g_disk, there);
+        ReleaseSRWLockShared(&g_lock);
+        g_fresh = false;
+        if (n) g_news = true, game::logf("%d reserved spaces taken over from the file into this save", n);
+        if (g_all.empty()) return store();
+    }
     // Sold: it was there, and no record of the game has it any more.
     for (const Reserved& r : std::vector<Reserved>(g_all))
         if ((g_byFile ? std::find(sold.begin(), sold.end(), r.number) != sold.end() : g_sold.look(now, r.number, there(r.number))) && !owned::exists(base, r.number)) release(r.number), g_news = true;
