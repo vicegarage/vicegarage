@@ -13,6 +13,7 @@
 #include "lots.h"
 #include "owned.h"
 #include "property_rules.h"
+#include "reserved.h"
 #include "rows.h"
 #include "settings.h"
 #include "vehicles.h"
@@ -103,7 +104,7 @@ void garagesOf(uint8_t* base, View& out) {
         static owned::Holder h;
         if (!g.spaces || !owns(g.item) || !owned::holderOf(base, g.item, h)) continue;
         const int lot = lots::byItem(g.item);
-        g.name = lot >= 0 ? lots::kAll[lot].name : text(at<uint32_t>(row));
+        g.name = lot >= 0 ? lots::kAll[lot].name : text(at<uint32_t>(row)), g.lot = lot >= 0;
         if (g.name.empty()) g.name = "Garage";
         out.garages.push_back(g);
     }
@@ -130,6 +131,7 @@ bool read(uint8_t* base, View& out) {
     static std::vector<owned::Parked> parked;
     if (!owned::read(base, g_all) || !owned::parked(base, parked)) return false;
     garagesOf(base, out);
+    out.reserved = reserved::all();
     for (int i = 0; i < g_all.count; i++) {
         const owned::Vehicle& v = g_all.all[i];
         Car c;
@@ -185,6 +187,17 @@ bool carry(uint8_t* base, const Step& s) {
     // Where it is, in its own words. Nothing else of it changes: an impounded one stays impounded.
     if ((v = byNumber(base, s.number)) != nullptr) write(v->item, 0x54, s.to ? slot : 0), write(v->item, 0x70, s.to.garage);
     return true;
+}
+
+bool carryAll(uint8_t* base, const View& was, const std::vector<Step>& steps) {
+    size_t done = 0;
+    while (done < steps.size() && carry(base, steps[done])) done++;
+    if (done == steps.size()) return true;
+    for (size_t i = done; i-- > 0;) {  // back where they were, the last one first
+        const Car& c = was.cars[was.byNumber(steps[i].number)];
+        carry(base, {c.number, Spot{c.garage, c.space}});
+    }
+    return game::logf("a car was not moved: step %d was refused", static_cast<int>(done) + 1), false;
 }
 
 bool bring(uint8_t* base, const Car& c, const car_file::Look& look, Spot to) {

@@ -21,7 +21,7 @@ add_library(ViceGarage SHARED
    src/favourites_rules.cpp src/favourites.cpp
   src/cars.cpp src/car_pages.cpp src/car_file.cpp src/garage_rules.cpp src/garages.cpp src/looks.cpp
   src/owned.cpp src/records.cpp src/deal.cpp
-  src/impound.cpp src/lost_cars.cpp src/lost_rules.cpp src/place.cpp
+  src/impound.cpp src/lost_cars.cpp src/lost_rules.cpp src/place.cpp src/reserved.cpp
   src/bays.cpp)
 target_include_directories(ViceGarage PRIVATE
   src

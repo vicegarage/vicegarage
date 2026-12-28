@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "calls.h"
@@ -18,6 +19,7 @@
 #include "lost_cars.h"
 #include "property.h"
 #include "records.h"
+#include "reserved.h"
 #include "settings.h"
 
 namespace cars {
@@ -85,7 +87,8 @@ std::string spotName(Spot s) {
     return "space " + std::to_string(s.space + 1) + " at " + (at ? at->name : "the garage");
 }
 
-// Whether the player sits in one of these cars: it can't be taken from under them.
+}  // namespace
+bool busy() { return g.doing.what || g.writing; }
 bool sitsIn(const std::vector<garages::Step>& steps) {
     const calls::Handle v = calls::vehicleOf(calls::player());
     if (!v || !(host::native(0xCB9B2320262E3240ull, {v.a, v.b, kNumber}) & 0xFF)) return false;  // DECOR_EXIST_ON
@@ -94,21 +97,21 @@ bool sitsIn(const std::vector<garages::Step>& steps) {
         if (s.number == n) return true;
     return false;
 }
+namespace {
 void move(uint8_t* base, const Do& d) {
     const std::vector<garages::Step> steps = garages::move(g.view, d.number, d.to);
     if (steps.empty()) return say("That car is not there any more.");
     if (sitsIn(steps)) return say("Get out of the car first.");
     const View was = g.view;
     const Car car = was.cars[was.byNumber(d.number)];
-    size_t done = 0;
-    while (done < steps.size() && garages::carry(base, steps[done])) done++;
-    if (done < steps.size()) {  // back where they were, the last one first
-        for (size_t i = done; i-- > 0;) {
-            const Car& c = was.cars[was.byNumber(steps[i].number)];
-            garages::carry(base, {c.number, i ? Spot{c.garage, c.space} : Spot{car.garage, car.space}});
-        }
-        game::logf("%08X could not be moved to space %d of %08X: step %d was refused", car.key, d.to.space + 1, d.to.garage, static_cast<int>(done) + 1);
+    if (!garages::carryAll(base, was, steps)) {
+        game::logf("%08X could not be moved to space %d of %08X", car.key, d.to.space + 1, d.to.garage);
         return say("The game refused. Nothing was moved.");
+    }
+    if (was.reservationOf(car.number)) {  // the reservation goes with it, but not to a garage of the game's
+        const garages::Garage* to = was.garage(d.to.garage);
+        if (to && to->lot) reserved::set(car.number, d.to);
+        else reserved::release(car.number);
     }
     game::logf("%08X (%08X) moved from space %d of %08X to space %d of %08X%s", car.key, car.number, car.space + 1, car.garage, d.to.space + 1, d.to.garage, steps.size() > 1 ? ", and the car there to its space" : "");
     say("The " + car.name + (steps.size() > 1 ? " swapped to " : " is in ") + spotName(d.to) + ".");
@@ -230,6 +233,7 @@ void tick(uint8_t* base) {
         if (const std::string how = lost_cars::said(); !how.empty()) say(how);
         look(base), show();
     }
+    if (!g.doing.what && !g.writing && reserved::news()) g_presses.clear(), look(base), show();
     if (g_presses.empty() && !g.doing.what && !g.writing && !g_news) return;
     if (g.writing) {
         takeFile();
@@ -274,6 +278,14 @@ void tick(uint8_t* base) {
         return look(base), show();
     }
     if (g.doing.what == Do::forgetLost) return g.doing = {}, lost_cars::forget();
+    if (g.doing.what == Do::reserve || g.doing.what == Do::release) {
+        const Do d = std::exchange(g.doing, {});
+        const int c = g.view.byNumber(d.number);
+        if (d.what == Do::reserve) reserved::set(d.number, d.to);
+        else reserved::release(d.number);
+        if (c >= 0) say((d.what == Do::reserve ? "Reserved for the " : "Not reserved any more for the ") + g.view.cars[c].name + ": " + spotName(d.to) + ".");
+        return look(base), show();
+    }
     if (g.doing.what == Do::restore) g.plan = g.backup.restore, g.next = 0, g.brought = 0, say("Bringing back your cars...");
     if (g.doing.what == Do::move) say("Moving...");
     show();
