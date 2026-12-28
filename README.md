@@ -11,6 +11,8 @@ system. Part of the [ViceGarage suite](#part-of-the-vicegarage-suite) of plugins
 - Cars you keep there are saved by the game and can be ordered from the game's own car delivery app.
 - **Favorites:** mark the cars you drive most, and they come first in the delivery app, with a star.
 - **Move your cars** between garages from your phone, back them up to a file and restore them.
+- **Reserve a space** for one car: it stays that car's until you sell it.
+- **Lost cars come back:** if a save lost cars or lots, the app offers to bring them back.
 
 ## The lots
 
@@ -81,15 +83,23 @@ get for free = none
 Up to 0.4.5 these were in the app. The prices you had set there are kept. A lot you got for free in a save stays yours in
 that save.
 
-### The Cars tab: move cars, back them up, restore them
+### The Cars tab: move cars, reserve a space, back them up, bring them back
 
 - **Move a car** to any space in any garage you own, the lots as well as the game's own garages. Pick the garage, the car, and then
   where it goes. If another car is in that space, the two swap; the app asks first. Left and Right go eight spaces at a time.
+- **Reserve a space:** pick a car that stands in one of your lots and choose **Reserve space**. No other car is put there, also while
+  yours is out or in the impound lot. If you move the car, the reservation moves with it. It ends when you sell the car, or when you choose
+  **Stop reserving space**. Only your lots can have reserved spaces, not the game's own garages.
+- **Bring back lost cars:** the mod keeps lists of your cars and lots by itself. If the save you load has lost some, for example because the
+  game saved without the mod, the tab says so and offers to bring them back. It asks first. **Forget them** is for cars you don't want back.
 - **Back up cars** writes your cars to a file, with their paint, parts, plate and space. The file is `ViceGarage cars.txt`, in VISE's
   `plugins` folder. The backup before it is kept as `ViceGarage cars (before).txt`.
 - **Restore cars** brings back the cars of that file that your save doesn't have. It is free, and it works in another save too. The
   others stay as they are. A car goes to its old space, or to a free one when that is taken.
 - To restore, you need every garage the cars in the file were in. The app names the ones you don't have.
+
+<p align="center"><img src="images/bring-back.jpg" width="800" alt="The Cars tab offers to bring back 10 cars and 1 lot, and has brought them back"></p>
+<p align="center"><img src="images/reserve.jpg" width="800" alt="The Cars tab: a space reserved for a car"></p>
 
 Boats, and a car that the story keeps in its place, can't be moved and aren't in the file. Neither is a name you gave a car.
 
@@ -113,7 +123,7 @@ work together.
 
 - ViceGarage (this one): four parking lots to buy for your cars, with 172 spaces in all.
 - [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics): a picture of each of your cars in the car delivery app.
-- [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats): four marinas for your boats, boat shops and boat delivery.
+- [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats): five marinas for your boats, boat shops and boat delivery.
 
 All three in one zip, always the newest versions: [ViceGarage-Suite.zip](https://github.com/vicegarage/vicegarage/releases/latest/download/ViceGarage-Suite.zip).
 
@@ -134,11 +144,12 @@ the priority, the way cars are parked and where they go are the same for all you
 
 > **Early work in progress. Back up your saves first.**
 
-- **Removing the mod loses the cars parked in its lots.** The save still loads without it, but the lots and the cars in them
-  are missing. Put the mod back before anything is saved and they return. Once the game has saved or autosaved without it, they are
-  gone for good. Before you remove it, move the cars you want to keep to the game's own garages with the app's Cars tab.
-- **Back up your cars in the app now and then.** Should you lose any, put the mod back and restore them from the file. The mod does
-  this only when you ask it to.
+- **Started without the mod?** The save still loads, but the lots and the cars in them are missing. Put the mod back and load the save:
+  if the game saved in the meantime, the Cars tab offers to bring them back. That works for saves made with 0.6.0 or later. Keep
+  `ViceGarage cars (automatic).txt`, next to the mod: it has how your cars look.
+- **Before you remove the mod for good,** move the cars you want to keep to the game's own garages with the app's Cars tab.
+- **Back up your cars in the app now and then.** Should you lose any, put the mod back: the app offers to bring them back, or you
+  restore them from the file. The mod writes that file only when you ask it to; the lists for lost cars it keeps by itself.
 - The mod doesn't copy your saves any more, as it did up to 0.4.5. The copies it made are still there: folders named `saves-backup-` and
   a long number, next to the `saves` folder. Delete them if you don't need them.
 - The game's own garages hold 20 cars at most. Pegassi Tower has 118 slots, which the mod adds to the game's data while it runs.
