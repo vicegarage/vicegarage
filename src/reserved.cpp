@@ -16,6 +16,7 @@
 #include "property.h"
 #include "records.h"
 #include "reserved_list.h"
+#include "sales.h"
 #include "saves.h"
 #include "settings.h"
 
@@ -31,6 +32,7 @@ constexpr const wchar_t* kFile = L"\\ViceGarage reserved spaces (automatic).txt"
 std::vector<Reserved> g_all;
 std::vector<uint32_t> g_there;  // the numbers of the cars the game has now
 reserved_list::Sold g_sold;
+sales::Watch g_sales;  // the file has those of other saves too: there only what is certainly sold ends
 uint64_t g_generation = ~0ull;  // of the save they were read from, VISE's number
 bool g_loaded = false, g_byFile = false, g_keep = true;  // keep: the save's own could not be read, so they are not written over
 std::string g_stored;
@@ -114,7 +116,7 @@ void release(uint32_t number) {
     game::logf("no space is reserved for car %08X any more", number);
 }
 bool news() { return std::exchange(g_news, false); }
-void saveLoaded() { g_all.clear(), g_there.clear(), g_sold.saveLoaded(), g_generation = ~0ull, g_loaded = g_byFile = false, g_keep = true, g_stored.clear(), g_next = g_asks = 0, g_refused.clear(); }
+void saveLoaded() { g_all.clear(), g_there.clear(), g_sold.saveLoaded(), g_sales.saveLoaded(), g_generation = ~0ull, g_loaded = g_byFile = false, g_keep = true, g_stored.clear(), g_next = g_asks = 0, g_refused.clear(); }
 
 void frame(uint8_t* base) {
     const ULONGLONG now = GetTickCount64();
@@ -127,9 +129,10 @@ void frame(uint8_t* base) {
     if (!garages::kept(base, cars, others, known)) return;
     g_there.assign(others.begin(), others.end()), g_there.insert(g_there.end(), known.begin(), known.end());
     for (const garages::Kept& c : cars) g_there.push_back(c.number);
+    const std::vector<uint32_t> sold = g_sales.look(now, g_there);
     // Sold: it was there, and no record of the game has it any more.
     for (const Reserved& r : std::vector<Reserved>(g_all))
-        if (g_sold.look(now, r.number, there(r.number)) && !owned::exists(base, r.number)) release(r.number), g_news = true;
+        if ((g_byFile ? std::find(sold.begin(), sold.end(), r.number) != sold.end() : g_sold.look(now, r.number, there(r.number))) && !owned::exists(base, r.number)) release(r.number), g_news = true;
     store();
     // Cheap first: does everything stand as it should?
     std::vector<uint32_t> stands;
