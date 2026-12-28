@@ -69,7 +69,7 @@ bool sync(ULONGLONG now) {
     g_generation = generation, g_loaded = true;
     g_keep = present >= 0 && reserved_list::unpack(bytes, present > 0 ? size : 0, g_all);
     if (!g_keep) g_all.clear(), game::logf(present < 0 ? "the reserved spaces were not read: they stay as they are in the save" : "the save's reserved spaces are damaged, or from a newer version: they stay as they are");
-    else if (!g_all.empty()) game::logf("%d spaces are reserved in this save", static_cast<int>(g_all.size()));
+    else if (!g_all.empty()) game::logf("reserved spaces in this save: %d", static_cast<int>(g_all.size()));
     g_stored = present > 0 ? std::string(bytes, size) : std::string();
     return true;
 }
