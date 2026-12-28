@@ -24,6 +24,16 @@ inline void set(std::vector<Reserved>& all, uint32_t number, Spot at) {
     if (number && at && all.size() < kMost) all.push_back({number, at});
 }
 
+// What the file has for the cars of this save, for a save that never had a list of its own: it was played where saves can't keep one. How many were taken over.
+template <class There> int takeOver(std::vector<Reserved>& all, const std::vector<Reserved>& file, There&& there) {
+    int n = 0;
+    for (const Reserved& r : file) {
+        const bool has = std::any_of(all.begin(), all.end(), [&](const Reserved& o) { return o.number == r.number || o.at == r.at; });
+        if (!has && r.number && r.at && all.size() < kMost && there(r.number)) all.push_back(r), n++;
+    }
+    return n;
+}
+
 // A version, a checksum, then 9 bytes for each: the car's number, the garage, the space.
 inline std::string pack(const std::vector<Reserved>& all) {
     std::string s;
