@@ -150,6 +150,17 @@ bool countImpounded(uint8_t* base, int& all, int& impounded) {
     return records(base, [&](const Item& i) { all++, impounded += (i.at<uint32_t>(0x6C) & kImpounded) != 0; });
 }
 
+bool heldIn(const Vehicle& v, uint32_t property) {
+    uint8_t* p = v.item;
+    Item i;
+    for (int up = 0; up < 5; up++) {  // the item with the slots, a group, the property
+        if (!copy(&p, p + 0x30, 8) || !p || (reinterpret_cast<uintptr_t>(p) & 7) || !copy(i.b, p, sizeof(i.b)) || (!up && i.at<uint32_t>(0x40) != kSpaces)) return false;
+        uint32_t key[4] = {};
+        if (!copy(key, i.at<uint8_t*>(0x38), sizeof(key))) return false;
+        if (key[2] == property) return true;
+    }
+    return false;
+}
 bool holderOf(uint8_t* base, uint32_t property, Holder& out) {
     // The property, below it a group of things, below that the item with the slots. Told apart by walking only below the property.
     uint8_t* at = nullptr;

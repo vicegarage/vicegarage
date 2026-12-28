@@ -26,6 +26,7 @@
 #include "menu.h"
 #include "pictures.h"
 #include "property_rules.h"
+#include "place.h"
 #include "realty.h"
 #include "reserved.h"
 #include "rows.h"
@@ -1518,7 +1519,7 @@ void script() {
             for (bool& f : noFlag) f = false;
             at.saveLoaded();
             taken.forget();
-            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded(), icons::saveLoaded(), lost_cars::saveLoaded(), reserved::saveLoaded();
+            g_refill.forget(), cars::saveLoaded(), impound::saveLoaded(), place::saveLoaded(), icons::saveLoaded(), lost_cars::saveLoaded(), reserved::saveLoaded();
         }
         const ULONGLONG now = GetTickCount64();
         at.look(now);
@@ -1554,7 +1555,12 @@ void script() {
             g_keep[g] = !playing || g_owned[g];
         }
         if (!playing) continue;
-        if (sure) impound::keep(g_base, now);
+        if (sure) {
+            impound::keep(g_base, now);
+            bool mine[kLots];
+            for (int g = 0; g < kLots; g++) mine[g] = g_owned[g];
+            place::keep(g_base, now, mine);
+        }
         for (int g = 0; g < kLots; g++)
             if (sure && menu::wanted(g)) {  // for free, by the ini; sure: what is owned in this save is known
                 const Can can = g_owned[g] ? Can::no : canGive();
