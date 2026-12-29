@@ -13,8 +13,8 @@ const char* get(const char* text);
 
 // A table of texts read from a language file. No allocation, nothing of Windows: the tests use it as it is.
 struct Table {
-    static constexpr int kMost = 512;
-    static constexpr size_t kRoom = 48 * 1024;
+    static constexpr int kMost = 1536;
+    static constexpr size_t kRoom = 128 * 1024;
     const char* from[kMost];
     const char* to[kMost];
     char all[kRoom];
