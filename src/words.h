@@ -2,6 +2,7 @@
 // text that isn't in it, or a language without a file, stays English. The same file in every mod of the ViceGarage family.
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <string>
@@ -10,6 +11,7 @@ namespace words {
 
 bool look();  // from the mod's script, now and then: follows the game's language. True: it is another one now
 const char* get(const char* text);
+uint32_t language();  // the game's, as look() saw it last; 0: not yet
 
 // A table of texts read from a language file. No allocation, nothing of Windows: the tests use it as it is.
 struct Table {
@@ -33,6 +35,42 @@ inline size_t whole(const char* s, size_t l, size_t room) {
     while (room && (static_cast<unsigned char>(s[room]) & 0xC0) == 0x80) room--;
     return room;
 }
+
+// Every letter of the texts given that the UI kit's own font lacks, each once. VISE draws those into a picture, and draws it anew when one more is asked for, letting go of the
+// old one at once: with text on the screen the game can stop then (B-127). So all of them are asked for before a menu opens.
+class Letters {
+public:
+    static constexpr int kMost = 900;  // VISE takes 1024 from all mods together
+    void add(const char* s) {
+        while (*s) {
+            size_t n = 1;
+            const unsigned char c = static_cast<unsigned char>(*s);
+            if (c >= 0x80)
+                while ((static_cast<unsigned char>(s[n]) & 0xC0) == 0x80 && n < 4) n++;
+            if (c >= 0xC4 && n > 1 && n < 4 && count_ < kMost && !has(s, n)) memcpy(each_[count_], s, n), each_[count_++][n] = 0;  // below C4: Latin-1, in the font
+            s += n;
+        }
+    }
+    void add(const Table& t) {
+        for (int i = 0; i < t.count; i++) add(t.to[i]);
+    }
+    int count() const { return count_; }
+    std::string text() const {
+        std::string s;
+        for (int i = 0; i < count_; i++) s += each_[i];
+        return s;
+    }
+
+private:
+    bool has(const char* s, size_t n) const {
+        for (int i = 0; i < count_; i++)
+            if (!strncmp(each_[i], s, n) && !each_[i][n]) return true;
+        return false;
+    }
+    char each_[kMost][4] = {};
+    int count_ = 0;
+};
+void letters(Letters& to);  // those of all our texts in the game's language
 
 struct Part { const char* name; const char* value; };
 // "Get {lot} for free?" with its parts filled in. A name that isn't among the parts stays as it is: a slip in a translation shows, and

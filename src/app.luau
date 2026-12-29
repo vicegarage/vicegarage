@@ -4,7 +4,7 @@
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
 -- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
 -- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
-local BUILD = 14  -- this script's own: raise it with every change, so the newest copy shows the app
+local BUILD = 15  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -15,6 +15,95 @@ local function say(s: string) vise.log("ViceGarage app (" .. MOD .. "): " .. s) 
 local hasKit, UI = pcall(require, "ui_kit")
 if not hasKit then UI = nil end
 local Draw: any, Input: any = UI and UI.draw, UI and UI.input
+-- letters >>
+-- Letters the kit's font lacks (Chinese, Cyrillic) are in ONE picture for all scripts, made by VISE. One more letter: a new picture, and the
+-- old one is gone at once; text drawn with it that is still on its way to the screen stops the game then. So no script of ours asks while any of
+-- them draws such text: it tells the others, all leave those texts out for some frames, then it asks, and they are back with the new picture.
+-- Also the kit's own text() and measure() ask for a letter they don't know: ours stand in front of them. Nothing of this happens in a
+-- language without such letters. These lines are the same in every script of the ViceGarage family (tools/letters.luau, letters.py).
+local Letters: any = { need = function(_t: any) end, tick = function(_dt: number, _framed: boolean) end }
+if UI and UI.need_text and UI.text_ready then
+    local HUSH, MOST = 5, 900  -- frames: without such text before a letter is asked for; for a picture that never comes
+    local kit, bus, me = Draw, vise.events, tostring({})
+    local given: { [string]: boolean } = {}  -- there, or asked for once: a letter Windows has no font for is not waited for again
+    local known = 0
+    local wanted: { string } = {}
+    local busy: { [string]: number } = {}    -- the other scripts that are at it -> frames until we stop believing it
+    local stage, left, stale = "", 0, 0
+
+    local function high(s: any): boolean return type(s) == "string" and string.find(s, "[\196-\255]") ~= nil end
+    local function tell(on: boolean) bus.emit("vicegarage.letters", { who = me, busy = on }) end
+    local function collect(v: any)
+        if type(v) == "table" then
+            for _, x in pairs(v) do collect(x) end
+        elseif high(v) and not given[v] and not UI.text_ready(v) then
+            given[v] = true
+            table.insert(wanted, v)
+        end
+    end
+    -- Every text in it that may be drawn: before it is.
+    function Letters.need(t: any)
+        collect(t)
+        if #wanted > 0 and stage == "" then
+            stage, left = "hush", HUSH
+            tell(true)
+        end
+    end
+    -- Every frame. framed: the script runs the kit's frame itself in this one.
+    function Letters.tick(dt: number, framed: boolean)
+        for who, n in pairs(busy) do busy[who] = if n > 1 then n - 1 else nil end
+        stale = if UI.text_ready() then 0 else stale + 1
+        if stage == "" then return end
+        left -= 1
+        if stage == "hush" and left <= 0 then
+            pcall(UI.need_text, table.concat(wanted))
+            table.clear(wanted)
+            stage, left = "make", MOST
+        elseif stage == "make" and (left <= 0 or UI.text_ready()) then
+            if #wanted > 0 then
+                stage, left = "hush", 1  -- more came meanwhile: the others are still quiet
+            else
+                stage = ""
+                tell(false)
+            end
+        end
+        if not framed then  -- the kit looks for its new picture at the start of a frame
+            kit.begin_frame(dt)
+            kit.end_frame()
+        end
+    end
+    local function hidden(s: any): boolean
+        if not high(s) then return false end
+        if not given[s] then
+            if UI.text_ready(s) then
+                known += 1
+                if known > 3000 then table.clear(given) known = 0 end
+                given[s] = true
+            else
+                Letters.need({ s })
+            end
+        end
+        return stage ~= "" or next(busy) ~= nil or (stale > 0 and stale < MOST)
+    end
+    bus.on("vicegarage.letters", function(p: any)
+        if type(p) ~= "table" or type(p.who) ~= "string" or p.who == me then return end
+        busy[p.who] = if p.busy == true then MOST + 60 else nil
+    end)
+    Draw = setmetatable({
+        text = function(s: string, x: number, y: number, o: any): (number, number)
+            if hidden(s) then
+                local size = o and o.size or 16
+                return size * #s / 3, size
+            end
+            return kit.text(s, x, y, o)
+        end,
+        measure = function(s: string, size: number, ...): any
+            if hidden(s) then return size * #s / 3 end
+            return kit.measure(s, size, ...)
+        end,
+    }, { __index = kit }) :: any
+end
+-- letters <<
 if UI then
     Input.bind("accept", { "SHIFT", "RETURN" }, nil, "Shift")
     Input.bind("back", { "R", "BACK" }, nil, "R")
@@ -66,10 +155,6 @@ end
 local function letters(s: string): number
     local _, n = string.gsub(s, "[^\128-\191]", "")
     return n
-end
--- Letters the kit's font lacks (Chinese, Cyrillic) are made by VISE when asked for: before they are shown, so none comes late.
-local function ask(s: any)
-    if UI and UI.need_text and type(s) == "string" and string.find(s, "[\128-\255]") then pcall(UI.need_text, s) end
 end
 local function capital(s: string): string return string.upper(string.sub(s, 1, 1)) .. string.sub(s, 2) end
 local function tabName(mod: string): string
@@ -540,15 +625,14 @@ ev.on("vicegarage.app.section", function(p: any)
         if inside and inside.mod == p.mod then inside, asking = nil, false end
     end
     sections[p.mod] = p
-    ask(p.title)
-    ask(p.said)
-    if type(p.words) == "table" then for _, to in pairs(p.words) do ask(to) end end
-    for _, r in ipairs(p.rows) do
-        if type(r) == "table" then for _, what in pairs(r) do ask(what) end end
-    end
+    Letters.need(p)
+end)
+ev.on("vicegarage.app.letters", function(p: any)  -- all of a mod's texts, before anything is shown (family.cpp)
+    if owner and type(p) == "table" then Letters.need(p.text) end
 end)
 
 vise.on_tick(function(dt: number)
+    Letters.tick(dt, open)
     if hold > 0 and not open then  -- also when another copy shows the app by now
         Input.poll(dt)
         phoneDeaf()

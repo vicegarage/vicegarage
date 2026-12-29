@@ -4,6 +4,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <string>
 
 #include "family_wire.h"
 #include "host.h"
@@ -26,7 +28,7 @@ Section* g_mine;  // the mod's own section, the first of these
 struct Mine { Section* s; char last[32768]; size_t lastLen; } g_all[kSections];
 int g_count = 0;
 vise_handle_t g_subs[kNamed]{};
-bool g_leaving, g_subscribed, g_asked, g_heardScript, g_told, g_otherFirst;
+bool g_leaving, g_subscribed, g_asked, g_heardScript, g_told, g_otherFirst, g_lettersSent;
 ULONGLONG g_firstKeep, g_nextSend;
 wchar_t g_script[MAX_PATH], g_icon[MAX_PATH], g_splash[MAX_PATH], g_iconDir[MAX_PATH];
 char g_iconName[96], g_splashName[96];  // the pictures as the script names them, under VISE's scripts folder
@@ -77,6 +79,23 @@ void sendAll(bool always) {
         if (always || !g_all[i].s->pages) send(g_all[i], always);
 }
 
+// The letters of all our texts in the game's language, once for each script that asks: it has VISE make them before anything is shown (app.luau).
+void sendLetters() {
+    static uint32_t of = 0;
+    static std::string text;
+    const uint32_t now = words::language();
+    if (!now || (g_lettersSent && now == of)) return;
+    if (now != of) {
+        const auto all = std::make_unique<words::Letters>();
+        words::letters(*all);
+        of = now, text = all->text();
+    }
+    g_lettersSent = true;
+    if (text.empty()) return;
+    const std::string out = "{\"v\":1,\"text\":\"" + text + "\"}";
+    emit("vicegarage.app.letters", out.c_str(), out.size());
+}
+
 void VISE_CALL heard(void* user, vise_str_view_t, vise_str_view_t payload) {
     if (!g_mine || g_leaving) return;  // going: no more sections, or the app would keep a dead one
     char in[512];
@@ -88,7 +107,7 @@ void VISE_CALL heard(void* user, vise_str_view_t, vise_str_view_t payload) {
         if (wire::readMod(in, payload.len, mod) && !strcmp(mod, g_mine->name)) g_heardScript = true, emitMod(kNames[kHere]);
         break;
     case kAsk:
-        g_heardScript = g_asked = true;
+        g_heardScript = g_asked = true, g_lettersSent = false;
         sendAll(true);
         break;
     case kPress: {
@@ -220,6 +239,7 @@ void keep() {
     const ULONGLONG now = GetTickCount64();
     static ULONGLONG nextLook = 0;
     if (now >= nextLook && (nextLook = now + 1000, words::look()) && g_asked) sendAll(true);
+    if (g_asked) sendLetters();
     if (g_asked && now >= g_nextSend) g_nextSend = now + 500, sendAll(false);
     if (g_heardScript || g_told || g_otherFirst) return;
     uint64_t half = 0;

@@ -52,6 +52,8 @@ bool look() {
     host::log(b);
     return true;
 }
+uint32_t language() { return g_language; }
+void letters(Letters& to) { to.add(g_table); }
 const char* get(const char* text) {
     const char* to = g_table.find(text);
     return to ? to : text;
