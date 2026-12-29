@@ -16,6 +16,7 @@
 #include "reserved.h"
 #include "rows.h"
 #include "settings.h"
+#include "words.h"
 #include "vehicles.h"
 
 namespace garages {
@@ -40,7 +41,7 @@ std::string carName(uint32_t key) {
     static std::map<uint32_t, std::string> known;
     std::string& n = known[key];
     if (n.empty()) n = text(key);
-    return n.empty() ? "Car" : n;
+    return n.empty() ? TR("Car") : n;
 }
 bool owns(uint32_t property) {
     for (const uint32_t who : {kOwner, kOther})
@@ -105,7 +106,7 @@ void garagesOf(uint8_t* base, View& out) {
         if (!g.spaces || !owns(g.item) || !owned::holderOf(base, g.item, h)) continue;
         const int lot = lots::byItem(g.item);
         g.name = lot >= 0 ? lots::kAll[lot].name : text(at<uint32_t>(row)), g.lot = lot >= 0;
-        if (g.name.empty()) g.name = "Garage";
+        if (g.name.empty()) g.name = TR("Garage");
         out.garages.push_back(g);
     }
     const lots::Order order = settings::now().order;

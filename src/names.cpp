@@ -9,6 +9,7 @@
 #include "property_rules.h"
 #include "realty.h"
 #include "rows.h"
+#include "words.h"
 
 namespace names {
 namespace {
@@ -49,22 +50,41 @@ Text* hkFind(uint32_t tables, void* list, uint32_t key) {
     return &g_ours[lot];
 }
 
+constexpr int kOwn = 3;  // Set Priority and the two lines of favourites.cpp
+constexpr size_t kRoom = 64;
+char* g_spare;  // two rooms for each of them in the game's language: the one not in use is written, then it takes over
+int g_turn[kOwn];
+const char* own(int i) { return !i ? TR("Set Priority") : favourites::words(i == 1 ? favourites::kAddText : favourites::kRemoveText); }
+
 }  // namespace
+
+void speak() {
+    if (!g_ours || !g_spare) return;
+    for (int i = 0; i < kOwn; i++) {
+        Text& t = g_ours[lots::kLots + i];
+        char now[kRoom];
+        words::fill(now, own(i));
+        if (!strcmp(now, t.words)) continue;
+        char* to = g_spare + (i * 2 + (g_turn[i] ^= 1)) * kRoom;
+        strcpy_s(to, kRoom, now);
+        t.words = to;
+    }
+}
 
 const char* add(uint8_t* gameBase) {
     g_base = gameBase;
     uint8_t code[kFindLen];
     if (!copy(code, g_base + kFind, kFindLen) || rules::checksum(code, kFindLen) != kFindSum) return "another mod uses the same game code";
-    constexpr size_t kRoom = 64;
-    constexpr int kTexts = lots::kLots + 3;  // the lots, Set Priority, the two lines of favourites.cpp
+    constexpr int kTexts = lots::kLots + kOwn;
     uint8_t* m = memory(kTexts * (sizeof(Text) + kRoom));
     if (!m) return "no memory";
     g_ours = reinterpret_cast<Text*>(m);
     for (int i = 0; i < kTexts; i++) {
         char* words = reinterpret_cast<char*>(m + kTexts * sizeof(Text) + i * kRoom);
-        strcpy_s(words, kRoom, i < lots::kLots ? lots::kAll[i].name : i == lots::kLots ? "Set Priority" : favourites::words(i == lots::kLots + 1 ? favourites::kAddText : favourites::kRemoveText));
+        strcpy_s(words, kRoom, i < lots::kLots ? lots::kAll[i].name : own(i - lots::kLots));
         g_ours[i].words = words;
     }
+    g_spare = reinterpret_cast<char*>(memory(kRoom * 2 * kOwn));
     return host::hook(kFind, reinterpret_cast<void*>(&hkFind), reinterpret_cast<void**>(&o_find));
 }
 

@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "words.h"
+
 namespace car_pages {
 namespace {
 
@@ -13,13 +15,14 @@ using garages::Garage;
 using garages::Spot;
 using garages::View;
 
-template <size_t N, class... A> void put(char (&to)[N], const char* format, A... a) { snprintf(to, N, format, a...); }
+using words::fill;
+using N = words::Number;
 Row& blank(Row& r) {
     r = Row{};
     r.size = sizeof(Row);
     return r;
 }
-const char* s(int n) { return n == 1 ? "" : "s"; }
+std::string cars(int n) { return n == 1 ? TR("1 car") : words::filled(TR("{count} cars"), {{"count", N(n)}}); }
 int movable(const View& v) { return static_cast<int>(std::count_if(v.cars.begin(), v.cars.end(), [](const Car& c) { return !c.story; })); }
 
 // The cars the player could give a space: the game keeps them, but in no garage.
@@ -29,7 +32,7 @@ std::vector<int> without(const View& v) {
         if (v.cars[i].loose && !v.cars[i].story) r.push_back(static_cast<int>(i));
     return r;
 }
-constexpr char kWithout[] = "Not in a garage";
+const char* withoutName() { return TR("Not in a garage"); }
 
 // Where that car could have its space reserved, or has: in one of the mod's lots, where it stands now. A reserved one that is out is not on any page.
 Spot reservable(const View& v, uint32_t number) {
@@ -40,16 +43,16 @@ Spot reservable(const View& v, uint32_t number) {
 void reserveRow(Row& r, const View& v, uint32_t number) {
     const Spot at = reservable(v, number);
     const bool is = v.reservation(at) != nullptr;
-    put(r.label, is ? "Stop reserving space %d" : "Reserve space %d for it", at.space + 1);
-    put(r.note, is ? "The space is kept for this car until you sell it." : "No other car is put there, also while this one is out. Ends when you sell it.");
-    r.does = family::kCanSelect, put(r.select, is ? "stop" : "reserve");
+    fill(r.label, is ? TR("Stop reserving space {number}") : TR("Reserve space {number} for it"), {{"number", N(at.space + 1)}});
+    fill(r.note, is ? TR("The space is kept for this car until you sell it.") : TR("No other car is put there, also while this one is out. Ends when you sell it."));
+    r.does = family::kCanSelect, fill(r.select, is ? TR("stop") : TR("reserve"));
 }
 
 // "A, B and 3 more", as many as there is room for.
 std::string names(const std::vector<std::string>& all, size_t room) {
     std::string r;
     for (size_t i = 0; i < all.size(); i++) {
-        if (r.size() + all[i].size() + 2 > room) return r + " and " + std::to_string(all.size() - i) + " more";
+        if (r.size() + all[i].size() + 2 > room) return words::filled(TR("{list} and {count} more"), {{"list", r.c_str()}, {"count", N(static_cast<long long>(all.size() - i))}});
         r += (i ? ", " : "") + all[i];
     }
     return r;
@@ -57,45 +60,50 @@ std::string names(const std::vector<std::string>& all, size_t room) {
 
 void backupRow(Row& r, const View& v, const Backup& b) {
     const int now = movable(v);
-    put(r.label, "Back up cars");
-    put(r.state, "%s", b.when.empty() ? "No backup yet" : b.when.c_str());
-    if (!now) return put(r.note, "This save has no cars to back up.");
+    fill(r.label, TR("Back up cars"));
+    fill(r.state, "{when}", {{"when", b.when.empty() ? TR("No backup yet") : b.when.c_str()}});
+    if (!now) return fill(r.note, TR("This save has no cars to back up."));
     r.does = family::kCanSelect;
-    put(r.select, "back up");
-    put(r.note, "Writes your cars to a file: paint, parts, plate and space. For this save and your others.");
-    if (!b.when.empty() && b.wrong.empty()) put(r.ask, "Replace the backup? It has %d car%s from %s. This save has %d car%s.", b.cars, s(b.cars), b.when.c_str(), now, s(now));
+    fill(r.select, TR("back up"));
+    fill(r.note, TR("Writes your cars to a file: paint, parts, plate and space. For this save and your others."));
+    if (!b.when.empty() && b.wrong.empty()) fill(r.ask, TR("Replace the backup? It has {cars} from {date}. This save has {now}."), {{"cars", cars(b.cars).c_str()}, {"date", b.when.c_str()}, {"now", cars(now).c_str()}});
 }
 void restoreRow(Row& r, const Backup& b) {
     const garages::Restore& w = b.restore;
-    put(r.label, "Restore cars");
-    if (b.when.empty() && b.wrong.empty()) return put(r.note, "There is no backup yet.");
-    if (!b.wrong.empty()) return put(r.note, "The backup can't be used: %s.", b.wrong.c_str());
+    fill(r.label, TR("Restore cars"));
+    if (b.when.empty() && b.wrong.empty()) return fill(r.note, TR("There is no backup yet."));
+    if (!b.wrong.empty()) return fill(r.note, TR("The backup can't be used: {why}."), {{"why", words::get(b.wrong.c_str())}});  // car_file.cpp has the reasons
     const int n = static_cast<int>(w.cars.size());
-    put(r.state, "%d car%s in the backup", b.cars, s(b.cars));
-    if (!w.missing.empty()) return put(r.note, "You need the garages your cars were in. Missing: %s.", names(w.missing, 110).c_str());
-    if (w.noSpace) return put(r.note, "You need %d more free space%s in your garages.", w.noSpace, s(w.noSpace));
-    if (!n) return put(r.note, "All cars of the backup are in this save.");
+    if (b.cars == 1) fill(r.state, TR("1 car in the backup"));
+    else fill(r.state, TR("{count} cars in the backup"), {{"count", N(b.cars)}});
+    if (!w.missing.empty()) return fill(r.note, TR("You need the garages your cars were in. Missing: {garages}."), {{"garages", names(w.missing, 110).c_str()}});
+    if (w.noSpace == 1) return fill(r.note, TR("You need 1 more free space in your garages."));
+    if (w.noSpace) return fill(r.note, TR("You need {count} more free spaces in your garages."), {{"count", N(w.noSpace)}});
+    if (!n) return fill(r.note, TR("All cars of the backup are in this save."));
     r.does = family::kCanSelect;
-    put(r.select, "restore");
-    put(r.note, "Brings back the cars this save doesn't have. The others stay as they are.");
-    put(r.ask, "Bring back %d car%s? This save doesn't have %s. Your other cars stay as they are.", n, s(n), n == 1 ? "it" : "them");
+    fill(r.select, TR("restore"));
+    fill(r.note, TR("Brings back the cars this save doesn't have. The others stay as they are."));
+    if (n == 1) fill(r.ask, TR("Bring back 1 car? This save doesn't have it. Your other cars stay as they are."));
+    else fill(r.ask, TR("Bring back {count} cars? This save doesn't have them. Your other cars stay as they are."), {{"count", N(n)}});
 }
 
 int lostRows(const Lost& l, Row* out) {
     if (!l.earlier.empty()) {
         Row& e = blank(out[l.own()]);
-        put(e.label, "Bring back lost cars"), put(e.state, "%d list%s to pick from", static_cast<int>(l.earlier.size()), s(static_cast<int>(l.earlier.size())));
-        put(e.note, "Pick a time when they were all there. Only cars you don't have come back.");
-        e.does = family::kCanSelect | family::kOpens, put(e.select, "open");
+        fill(e.label, TR("Bring back lost cars"));
+        if (l.earlier.size() == 1) fill(e.state, TR("1 list to pick from"));
+        else fill(e.state, TR("{count} lists to pick from"), {{"count", N(static_cast<long long>(l.earlier.size()))}});
+        fill(e.note, TR("Pick a time when they were all there. Only cars you don't have come back."));
+        e.does = family::kCanSelect | family::kOpens, fill(e.select, TR("open"));
     }
     if (!l.own()) return l.rows();
     Row& r = blank(out[0]);
-    put(r.label, "%s", l.label.c_str()), put(r.note, "%s", l.note.c_str());
-    if (!l.ask.empty()) r.does = family::kCanSelect, put(r.select, "bring them back"), put(r.ask, "%s", l.ask.c_str());
+    fill(r.label, "{text}", {{"text", l.label.c_str()}}), fill(r.note, "{text}", {{"text", l.note.c_str()}});
+    if (!l.ask.empty()) r.does = family::kCanSelect, fill(r.select, TR("bring them back")), fill(r.ask, "{text}", {{"text", l.ask.c_str()}});
     if (l.own() == 1) return l.rows();
     Row& f = blank(out[1]);
-    put(f.label, "Forget them"), put(f.note, "For cars and lots you don't want back.");
-    f.does = family::kCanSelect, put(f.select, "forget them"), put(f.ask, "%s", l.forget.c_str());
+    fill(f.label, TR("Forget them")), fill(f.note, TR("For cars and lots you don't want back."));
+    f.does = family::kCanSelect, fill(f.select, TR("forget them")), fill(f.ask, "{text}", {{"text", l.forget.c_str()}});
     return l.rows();
 }
 
@@ -106,9 +114,9 @@ std::string Pages::title(const View& v) const {
     const int c = v.byNumber(number_);
     switch (where_) {
         case Where::garages: return "";
-        case Where::earlier: return "Lost cars";
-        case Where::toGarage: return c < 0 ? "" : "Move the " + v.cars[c].name;
-        default: return where_ == Where::spaces && garage_ == kNone ? kWithout : g ? g->name : "";
+        case Where::earlier: return TR("Lost cars");
+        case Where::toGarage: return c < 0 ? "" : words::filled(TR("Move the {car}"), {{"car", v.cars[c].name.c_str()}});
+        default: return where_ == Where::spaces && garage_ == kNone ? withoutName() : g ? g->name : "";
     }
 }
 
@@ -120,17 +128,18 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
         for (const Garage& g : v.garages) {
             if (n + 3 >= room) break;
             Row& r = blank(out[n++]);
-            put(r.label, "%s", g.name.c_str());
-            put(r.state, "%d of %d space%s taken", v.taken(g.item), g.spaces, s(g.spaces));
+            fill(r.label, "{name}", {{"name", g.name.c_str()}});
+            if (g.spaces == 1) fill(r.state, TR("{taken} of 1 space taken"), {{"taken", N(v.taken(g.item))}});
+            else fill(r.state, TR("{taken} of {count} spaces taken"), {{"taken", N(v.taken(g.item))}, {"count", N(g.spaces)}});
             r.does = family::kCanSelect | family::kOpens;
-            put(r.select, "open");
+            fill(r.select, TR("open"));
         }
         if (const int loose = static_cast<int>(without(v).size()); loose && where_ == Where::garages) {
             Row& r = blank(out[n++]);
-            put(r.label, "%s", kWithout);
-            put(r.state, "%d car%s", loose, s(loose));
+            fill(r.label, withoutName());
+            fill(r.state, "{cars}", {{"cars", cars(loose).c_str()}});
             r.does = family::kCanSelect | family::kOpens;
-            put(r.select, "open");
+            fill(r.select, TR("open"));
         }
         if (where_ == Where::garages && n + 2 <= room) backupRow(blank(out[n]), v, b), restoreRow(blank(out[n + 1]), b), n += 2;
         return n;
@@ -139,8 +148,8 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
         for (const Lost::Earlier& e : b.lost.earlier) {
             if (n == room) break;
             Row& r = blank(out[n++]);
-            put(r.label, "%s", e.when.c_str()), put(r.state, "%s", e.what.c_str()), put(r.note, "%s", e.note.c_str());
-            if (!e.ask.empty()) r.does = family::kCanSelect, put(r.select, "bring them back"), put(r.ask, "%s", e.ask.c_str());
+            fill(r.label, "{text}", {{"text", e.when.c_str()}}), fill(r.state, "{text}", {{"text", e.what.c_str()}}), fill(r.note, "{text}", {{"text", e.note.c_str()}});
+            if (!e.ask.empty()) r.does = family::kCanSelect, fill(r.select, TR("bring them back")), fill(r.ask, "{text}", {{"text", e.ask.c_str()}});
         }
         return n;
     }
@@ -149,9 +158,9 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
         for (const int c : without(v)) {
             if (n == room) break;
             Row& r = blank(out[n++]);
-            put(r.label, "%s", v.cars[c].name.c_str()), put(r.value, "%s", v.cars[c].plate.c_str());
+            fill(r.label, "{name}", {{"name", v.cars[c].name.c_str()}}), fill(r.value, "{plate}", {{"plate", v.cars[c].plate.c_str()}});
             r.does = family::kCanSelect | family::kOpens;
-            put(r.select, "open");
+            fill(r.select, TR("open"));
         }
         return n;
     }
@@ -160,25 +169,25 @@ int Pages::rows(const View& v, const Backup& b, Row* out, int room) const {
     for (int i = 0; g && i < g->spaces && n < room; i++) {
         Row& r = blank(out[n++]);
         const int c = v.carAt(g->item, i);
-        const char* none = v.usable({g->item, i}) ? "Empty" : v.other({g->item, i}) ? "Taken" : "Not available";
+        const char* none = v.usable({g->item, i}) ? TR("Empty") : v.other({g->item, i}) ? TR("Taken") : TR("Not available");
         const garages::Reserved* kept = v.reservation({g->item, i});
-        put(r.label, "%d  %s", i + 1, c < 0 ? kept ? "Reserved" : none : v.cars[c].name.c_str());
-        if (kept && c < 0 && v.byNumber(kept->number) >= 0) put(r.state, "For your %s", v.cars[v.byNumber(kept->number)].name.c_str());
-        else if (kept && c >= 0) put(r.state, "Reserved");
-        if (c >= 0) put(r.value, "%s", v.cars[c].plate.c_str());
+        fill(r.label, "{number}  {name}", {{"number", N(i + 1)}, {"name", c < 0 ? kept ? TR("Reserved") : none : v.cars[c].name.c_str()}});
+        if (kept && c < 0 && v.byNumber(kept->number) >= 0) fill(r.state, TR("For your {car}"), {{"car", v.cars[v.byNumber(kept->number)].name.c_str()}});
+        else if (kept && c >= 0) fill(r.state, TR("Reserved"));
+        if (c >= 0) fill(r.value, "{plate}", {{"plate", v.cars[c].plate.c_str()}});
         if (c >= 0 && v.cars[c].story) {
-            put(r.value, "Stays"), put(r.note, "The story keeps this car here.");
+            fill(r.value, TR("Stays")), fill(r.note, TR("The story keeps this car here."));
         } else if (!to && c >= 0) {
             r.does = family::kCanSelect | family::kOpens;
-            put(r.select, "open");
+            fill(r.select, TR("open"));
         } else if (to && c == mine && c >= 0) {
-            put(r.value, "Here now");
+            fill(r.value, TR("Here now"));
         } else if (to && !garages::move(v, number_, {g->item, i}).empty()) {
             r.does = family::kCanSelect;
-            put(r.select, c < 0 ? "move it here" : "swap them");
+            fill(r.select, c < 0 ? TR("move it here") : TR("swap them"));
             const Car& m = v.cars[mine];
             const Garage* from = v.garage(m.garage);
-            if (c >= 0) put(r.ask, "Swap with the %s? It goes to space %d at %s.", v.cars[c].name.c_str(), m.space + 1, from ? from->name.c_str() : "its garage");
+            if (c >= 0) fill(r.ask, TR("Swap with the {car}? It goes to space {space} at {garage}."), {{"car", v.cars[c].name.c_str()}, {"space", N(m.space + 1)}, {"garage", from ? from->name.c_str() : TR("its garage")}});
         }
     }
     return n;

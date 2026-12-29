@@ -23,6 +23,7 @@
 #include "saves.h"
 #include "settings.h"
 #include "sales.h"
+#include "words.h"
 
 namespace lost_cars {
 namespace {
@@ -252,7 +253,7 @@ void findEarlier(uint8_t* base, const lost::Seen& s) {
             std::sort(back.begin() + 1, back.end());
             if (!e.missing.can() || std::find(shown.begin(), shown.end(), back) != shown.end()) continue;  // nothing to bring back, or the same as a newer list
             shown.push_back(std::move(back));
-            e.when = dateOf(k.when), e.what = lost_texts::number(static_cast<int>(l.things.size()), "car", "cars") + ", $" + withCommas(k.dollars);
+            e.when = dateOf(k.when), e.what = lost_texts::cars(static_cast<int>(l.things.size())) + ", $" + withCommas(k.dollars);
             found.push_back(std::move(e)), lists.push_back(std::move(l));
         }
     const bool same = found.size() == g_earlier.size() && std::equal(found.begin(), found.end(), g_earlier.begin(), [](const Earlier& a, const Earlier& b) { return a.when == b.when && a.what == b.what && a.missing == b.missing; });
@@ -303,7 +304,7 @@ void bringNext(uint8_t* base, const Lots& l) {
         const garages::Restore::One one = b.plan.cars[b.next++];
         const garages::Car c = b.from.cars[one.car];
         const car_file::Look how = b.looks[one.car];
-        say("Bringing back car " + std::to_string(b.next) + " of " + std::to_string(b.plan.cars.size()) + "...");
+        say(words::filled(TR("Bringing back car {number} of {count}..."), {{"number", words::Number(static_cast<long long>(b.next))}, {"count", words::Number(static_cast<long long>(b.plan.cars.size()))}}));
         const bool ok = garages::bring(base, c, how, one.to);
         game::logf("%08X (%08X) %s space %d of %08X", c.key, c.number, ok ? "is back, in" : "could not be brought back to", one.to.space + 1, one.to.garage);
         (ok ? b.cars : b.failed)++;
@@ -414,18 +415,18 @@ bool bringing() { return g_bring.on; }
 std::string said() { return std::exchange(g_said, {}); }
 void bring() {
     if (g_bring.on || !g_missing.can()) return;
-    game::logf("%s", lost_texts::label(g_missing).c_str());
-    g_bring = {}, g_bring.on = true, g_bring.list = g_follow.list(), g_bring.lostLots = g_follow.lostOwned(), say("Bringing them back...");
+    game::logf("%s", lost_texts::label(g_missing, lost_texts::english).c_str());
+    g_bring = {}, g_bring.on = true, g_bring.list = g_follow.list(), g_bring.lostLots = g_follow.lostOwned(), say(TR("Bringing them back..."));
 }
 const std::vector<Earlier>& earlier() { return g_earlier; }
 void bringEarlier(size_t which) {
     if (g_bring.on || which >= g_earlier.size() || !g_earlier[which].missing.can()) return;
-    game::logf("%s, from the list of %s", lost_texts::label(g_earlier[which].missing).c_str(), g_earlier[which].when.c_str());
-    g_bring = {}, g_bring.on = true, g_bring.list = g_earlierLists[which], g_bring.lostLots = g_bring.list.owned, say("Bringing them back...");
+    game::logf("%s, from the list of %s", lost_texts::label(g_earlier[which].missing, lost_texts::english).c_str(), g_earlier[which].when.c_str());
+    g_bring = {}, g_bring.on = true, g_bring.list = g_earlierLists[which], g_bring.lostLots = g_bring.list.owned, say(TR("Bringing them back..."));
 }
 void forget() {
     if (g_bring.on || !g_missing.any()) return;
-    g_follow.forget(), g_missing = {}, g_next = 0, say("They are forgotten.");
+    g_follow.forget(), g_missing = {}, g_next = 0, say(TR("They are forgotten."));
     game::logf("the missing cars and lots are forgotten");
 }
 

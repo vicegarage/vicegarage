@@ -8,6 +8,7 @@
 #include "family_wire.h"
 #include "host.h"
 #include "vise.h"
+#include "words.h"
 
 namespace family {
 namespace {
@@ -49,12 +50,24 @@ void emitMod(const char* name, const Section* s = g_mine) {
     emit(name, b, static_cast<size_t>(n));
 }
 
+// The app's own texts that this language has, for app.luau.
+int32_t appWords(wire::Word* out) {
+    // TR("Garage") TR("Cars") TR("Pictures") TR("Boats") TR("Price") TR("No") TR("Yes, {action}") TR("Nothing to set up yet.") TR("One moment...") TR("Back")
+    static constexpr const char* kTexts[] = {"Garage", "Cars", "Pictures", "Boats", "Price", "No", "Yes, {action}", "Nothing to set up yet.", "One moment...", "Back"};
+    int32_t n = 0;
+    for (const char* t : kTexts)
+        if (const char* to = words::get(t); to != t) out[n++] = {t, to};
+    return n;
+}
+
 // The section as it is now, when it changed or when asked to.
 void send(Mine& m, bool always) {
     int32_t n = m.s->rows(g_rows, kRows);
     if (n < 0) n = 0;
     if (n > kRows) n = kRows;
-    const size_t len = wire::sectionJson(*m.s, g_rows, n, g_out, sizeof(g_out));
+    wire::Word own[16];
+    const int32_t ownCount = m.s == g_mine ? appWords(own) : 0;
+    const size_t len = wire::sectionJson(*m.s, g_rows, n, g_out, sizeof(g_out), own, ownCount);
     if (!len) return say("the section is too big to send");
     if (!always && len == m.lastLen && !memcmp(g_out, m.last, len)) return;
     if (emit(kSection, g_out, len)) memcpy(m.last, g_out, len), m.lastLen = len;  // refused: sent again at the next look
@@ -205,6 +218,8 @@ void keep() {
     if (!g_mine) return;
     if (!g_subscribed) subscribe();
     const ULONGLONG now = GetTickCount64();
+    static ULONGLONG nextLook = 0;
+    if (now >= nextLook && (nextLook = now + 1000, words::look()) && g_asked) sendAll(true);
     if (g_asked && now >= g_nextSend) g_nextSend = now + 500, sendAll(false);
     if (g_heardScript || g_told || g_otherFirst) return;
     uint64_t half = 0;
@@ -219,7 +234,7 @@ void keep() {
         return;
     }
     say("no script answered: VISE's Luau plugin (vise-luau.asi) is missing or doesn't load scripts");
-    host::notify("The ViceGarage app on your phone needs VISE's Luau scripts (vise-luau.asi, part of VISE's default install).");
+    host::notify(TR("The ViceGarage app on your phone needs VISE's Luau scripts (vise-luau.asi, part of VISE's default install)."));
 }
 
 // Takes the script away again, so a mod that was removed leaves none behind; the next start writes it anew.

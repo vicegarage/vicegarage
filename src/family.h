@@ -13,12 +13,12 @@ enum : uint32_t { kCanSelect = 1, kCanChange = 2, kSlider = 4, kOpens = 8 };
 
 struct Row {
     uint32_t size, does;
-    char label[64], state[48], value[32];  // left, middle and right on the line
-    char note[200];                        // under the list while the row has the focus
-    char select[48];                       // what Select does, in a few words
-    char ask[200];                         // the question before Select does it, empty for none
+    char label[96], state[128], value[64];  // left, middle and right on the line. All with room for longer languages than English
+    char note[480];                        // under the list while the row has the focus
+    char select[96];                       // what Select does, in a few words
+    char ask[480];                         // the question before Select does it, empty for none
     int32_t place;                         // with kSlider: 0..10, where the value stands
-    char options[96];                      // with kCanChange and no kSlider: every value Right steps through, in order, split by '|'
+    char options[192];                     // with kCanChange and no kSlider: every value Right steps through, in order, split by '|'
 };
 struct Section {
     uint32_t size;
