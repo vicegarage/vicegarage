@@ -25,6 +25,7 @@
 #include "family.h"
 #include "favourites.h"
 #include "menu.h"
+#include "owned.h"
 #include "pictures.h"
 #include "property_rules.h"
 #include "place.h"
@@ -1038,6 +1039,19 @@ bool ownsLot(int g) {
         if (static_cast<int>(call(0x0368842118780FA2ull, {s32(who), kAll[g].item, 1})) > 0) return true;
     return false;
 }
+// Lots this save had and lost, a bit each (B-130): a save made without the mod drops them. The game keeps the note of a lot that was given; one
+// that was bought is in the save's own list (lost_cars.h). A lot can't be sold, so noted and not there = lost.
+unsigned lostLots(uint8_t* base) {
+    uint32_t awards[kLots];
+    bool had[kLots];
+    for (int g = 0; g < kLots; g++) awards[g] = kAll[g].award;
+    unsigned lost = lost_cars::lostLots();
+    if (owned::received(base, awards, kLots, had))
+        for (int g = 0; g < kLots; g++) lost |= unsigned(had[g]) << g;
+    for (int g = 0; g < kLots; g++)
+        if (ownsLot(g)) lost &= ~(1u << g);
+    return lost;
+}
 int ownedCount() {
     int n = 0;
     for (int g = 0; g < kLots; g++) n += ownsLot(g);
@@ -1562,10 +1576,12 @@ void script() {
             for (int g = 0; g < kLots; g++) mine[g] = g_owned[g];
             place::keep(g_base, now, mine);
         }
+        const unsigned lost = sure && ownedCount() < kLots ? lostLots(g_base) : 0;
         for (int g = 0; g < kLots; g++)
-            if (sure && menu::wanted(g)) {  // for free, by the ini; sure: what is owned in this save is known
+            if (sure && !menu::isDone(g) && (menu::wanted(g) || lost >> g & 1)) {  // free by the ini, or lost; sure: what is owned in this save is known
                 const Can can = g_owned[g] ? Can::no : canGive();
                 if (can == Can::soon) break;  // it stays wanted
+                if (can == Can::yes && !menu::wanted(g)) game::logf("the lot by home %d was lost: it comes back", kAll[g].home);
                 if (can == Can::yes) giveLot(g);
                 else if (!g_owned[g]) game::logf("the lot by home %d not given: the game's type records were not found", kAll[g].home);
                 menu::done(g);

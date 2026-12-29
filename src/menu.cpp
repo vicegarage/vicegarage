@@ -48,6 +48,7 @@ void join(const char* version) {
     family::join(&g_section);
 }
 bool wanted(int lot) { return !g_done[lot] && lots::isFree(settings::now(), lot); }
+bool isDone(int lot) { return g_done[lot]; }
 void done(int lot) { g_done[lot] = true; }
 void forget() {
     for (int g = 0; g < lots::kLots; g++) g_done[g] = false;

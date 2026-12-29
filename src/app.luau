@@ -4,7 +4,7 @@
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
 -- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
 -- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
-local BUILD = 15  -- this script's own: raise it with every change, so the newest copy shows the app
+local BUILD = 16  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -183,7 +183,7 @@ local W, H = 690, 1206
 local NATIVE = {
     model = "0xC9C4698B309482AE", right = "0x562E4C2A72A20A2F", left = "0xECDA45FE2912BC38", make = "0x1C97BB4B57671734", drop = "0xB349B42239365CDF",
     put = "0x8322B5196D98C143", shown = "0x05DB53CE80F94EE6", into = "0xD72A98A81AAF321E", screen = "0x92C93F43E72CA7D7", modelOf = "0x6DEF2C9A2589560C",
-    ped = "0x6471F11FF69D8A77", off = "0xF863094301664992",
+    ped = "0x6471F11FF69D8A77", off = "0xF863094301664992", on = "0xA29B3EAACAEDDFDA", pressed = "0x6A8DA5B50C5DE432",
 } -- vise-validate: ignore
 local function call(name: string, sig: string, ...: any): any
     local ok, r = pcall(vise.native.call, NATIVE[name], sig, ...)
@@ -470,8 +470,40 @@ local PHONE_KEYS = {
     0x43DBF61F, 0x37933367, 0xC7B5340A, 0x308588E6, 0x22A3B800, 0x156F7119,  -- select, back
     0xFBD7B3E6, 0xA4DB0458, 0x6DB8C62F, 0xD596CFB0, 0x771D6E13, 0x7C0162C0,  -- the phone's other buttons
 }
+local BACK_KEYS = { [0x308588E6] = true, [0x22A3B800] = true, [0x156F7119] = true }
+-- Not every press reaches the kit through VISE: a PlayStation pad without SDL, and the keys of a mod that has them rebound (JF PC Native
+-- Controls), reach the game alone. The game says "not pressed" of a control that is off. So each is on for the moment it is asked about,
+-- here and not by the kit, which keeps its first answer of a frame, and off again before the phone could hear it. Until a first button
+-- was heard the phone keeps its own Back: there is always a way out.
+local READ = {
+    up = { 0x911CB09E, 0x0DC15ADD, 0x6319DB71 }, down = { 0x4403F97F, 0xB1DA5574, 0x05CA7C52 },
+    left = { 0xAD7FCC5B, 0x1AF81D9E, 0xA65EBAB4 }, right = { 0x65F9EC5B, 0x82A9B758, 0xDEB34313 },
+    accept = { 0x43DBF61F, 0x37933367, 0xC7B5340A }, back = { 0x308588E6, 0x22A3B800, 0x156F7119 },
+    tab_left = { 0xCBD5B26E, 0xE624C062, 0xE885EF16 }, tab_right = { 0x110AD1D2, 0x91E9231C, 0x17BEC168 },
+}
+local heard = false
+local down: { [string]: boolean } = {}
+local answers: { [string]: () -> boolean } = {}
+for a in pairs(READ) do answers[a] = function(): boolean return down[a] == true end end
 local function phoneDeaf()
-    for _, h in ipairs(PHONE_KEYS) do call("off", "i32,u32,b->", 0, h, false) end
+    for _, h in ipairs(PHONE_KEYS) do
+        if heard or not BACK_KEYS[h] then call("off", "i32,u32,b->", 0, h, false) end
+    end
+end
+local function listen(dt: number)
+    for a, list in pairs(READ) do
+        down[a] = false
+        for _, h in ipairs(list) do
+            call("on", "i32,u32,b->", 0, h, true)
+            if call("pressed", "i32,u32->b", 0, h) == true then down[a] = true end
+        end
+    end
+    if Input.use_game_controls then Input.use_game_controls(answers) end  -- each time: the kit puts its own in when it starts
+    Input.poll(dt)
+    for a in pairs(READ) do
+        if Input.held(a) then heard = true end
+    end
+    phoneDeaf()
 end
 
 local function close()
@@ -549,6 +581,7 @@ local function start(dt: number)
         if type(h) == "string" then notice = h else say("no page: " .. tostring(why)) end
         return
     end
+    heard = false
     open, lost, inside, asking, tab, at, first, since = true, 0, nil, false, "", {}, {}, 0
     if splash == nil then
         local k, why = nil, "no splash named"
@@ -557,8 +590,9 @@ local function start(dt: number)
         if splash == "" then say("no splash: " .. tostring(why)) end
     end
     for _, s in pairs(sections) do comes(s) end
-    Input.poll(dt)
+    listen(dt)
     Input.settle()  -- the press that opened the app
+    heard = false
 end
 
 -- ---- who shows the app ----
@@ -634,8 +668,7 @@ end)
 vise.on_tick(function(dt: number)
     Letters.tick(dt, open)
     if hold > 0 and not open then  -- also when another copy shows the app by now
-        Input.poll(dt)
-        phoneDeaf()
+        listen(dt)
         if not Input.held("back") and not Input.held("accept") then hold -= dt end
     end
     if not owner then return end
@@ -665,8 +698,7 @@ vise.on_tick(function(dt: number)
     if g.phone.app_poll(app) == app and not open and hold <= 0 then start(dt) end
     if not open then return end
     since += dt
-    Input.poll(dt)  -- before the controls go off: the kit reads some pads through them
-    phoneDeaf()
+    listen(dt)
     buttons()
     if not open then return end
     if not g.phone.is_open() then

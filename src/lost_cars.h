@@ -19,6 +19,7 @@ void start();  // at the mod's start: asks VISE for the save's data
 void disk();   // from the mod's own thread, again and again: reads and writes the file
 // All below from the script.
 void saveLoaded();
+unsigned lostLots();  // that the save's list has and the game has not, a bit each; 0 until that is known
 void frame(uint8_t* gameBase, const Lots&);  // only when it is certain what the player owns
 bool news();  // missing(), bringing() or said() are others than when this was last asked
 const lost_texts::Count& missing();

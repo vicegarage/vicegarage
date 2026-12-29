@@ -82,6 +82,31 @@ template <class F> bool inventories(uint8_t* base, F&& each) {
 
 }  // namespace
 
+bool received(uint8_t* base, const uint32_t* awards, int n, bool* had) {
+    for (int i = 0; i < n; i++) had[i] = false;
+    uint8_t *all = nullptr, *table = nullptr;
+    uint32_t room = 0;
+    if (!base || !copy(&all, base + kInventoriesRva, 8) || !all || !copy(&room, all + 0x77C8, 4) || !copy(&table, all + 0x77D0, 8) || !table || !room || room > 4096) return false;
+    int read = 0;
+    for (uint32_t g = 0; g < room * 16; g++) {
+        uint8_t taken = 0x80, *inventory = nullptr, *list = nullptr, *of = nullptr, *notes = nullptr;
+        uint32_t key = 0, size[2] = {};  // groups of 16, notes in them
+        uint8_t* const group = table + size_t(g / 16) * 0x110;
+        if (!copy(&taken, group + g % 16, 1) || taken >= 0x80 || !copy(&key, group + 0x10 + g % 16 * 16, 4) || (key != kOwners[0] && key != kOwners[1])) continue;
+        if (!copy(&inventory, group + 0x18 + g % 16 * 16, 8) || !copy(&list, inventory + 0x100, 8) || !readable(list) || !copy(&of, list + 8, 8) || of != inventory) continue;
+        if (!copy(size, list + 0x20, 8) || !copy(&notes, list + 0x28, 8) || !size[0] || size[0] > 1024 || size[1] > size[0] * 16 || !readable(notes)) continue;
+        read++;
+        for (uint32_t k = 0; k < size[0]; k++) {
+            struct { uint8_t taken[16]; uint32_t note[16][2]; } b;  // the award, how often
+            static_assert(sizeof(b) == 0x90);
+            if (!copy(&b, notes + size_t(k) * sizeof(b), sizeof(b))) return false;
+            for (int j = 0; j < 16; j++)
+                for (int i = 0; b.taken[j] < 0x80 && i < n; i++) had[i] |= b.note[j][0] == awards[i];
+        }
+    }
+    return read > 0;
+}
+
 const Vehicle* List::inUse(uint32_t who) const {
     for (int i = 0; i < count; i++)
         if (who && all[i].inUseBy == who && all[i].inUse()) return &all[i];

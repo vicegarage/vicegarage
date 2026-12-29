@@ -321,6 +321,7 @@ void bringNext(uint8_t* base, const Lots& l) {
 
 }  // namespace
 
+unsigned lostLots() { return g_follow.settled() ? g_follow.lostOwned() : 0; }
 void start() {
     if (!saves::api()) return game::logf("no list of the cars is kept: this VISE has no data of mods in saves");
     sync();
