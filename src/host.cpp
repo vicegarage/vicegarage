@@ -105,6 +105,14 @@ void log(const char* line) {
     if (const vise_host_api_v1* a = g_api) a->log(a->ctx, VISE_LOG_INFO, view(line));
 }
 
+// Two of the game's big notices one after the other lock its phone: it opens and hears no button (B-133). So one in a session, of all our mods together:
+// the first to come here makes the name and keeps it. Every later text is a line at the bottom.
+static bool firstNotice() {
+    char name[64];
+    snprintf(name, sizeof(name), "Local\\ViceGarage.notice.%lu", GetCurrentProcessId());
+    return CreateMutexA(nullptr, FALSE, name) && GetLastError() != ERROR_ALREADY_EXISTS;
+}
+
 void notify(const char* text) {
     const vise_host_api_v1* a = g_api;
     if (!a) return;
@@ -112,7 +120,7 @@ void notify(const char* text) {
     memcpy(&seconds, &kSeconds, sizeof(seconds));
     uint64_t id = 0;
     const uint64_t hint[] = {reinterpret_cast<uint64_t>("ViceGarage"), reinterpret_cast<uint64_t>(text), seconds, 0, 0, 0, 0};
-    if (invoke(a, kHint, hint, 7, &id) == VISE_OK && id) return;
+    if (firstNotice() && invoke(a, kHint, hint, 7, &id) == VISE_OK && id) return;
     char line[300];
     snprintf(line, sizeof(line), "ViceGarage: %s", text);
     const uint64_t subtitle[] = {reinterpret_cast<uint64_t>(line), static_cast<uint64_t>(kSeconds * 1000)};
