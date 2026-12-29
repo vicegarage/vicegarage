@@ -2,3 +2,5 @@
 101 RCDATA "app.luau"
 102 RCDATA "app_icon.png"
 103 RCDATA "app_splash.png"
+// The texts in the game's language (words.h). Traditional Chinese by matt239768.
+LANG_ZH_TW RCDATA "../lang/zh-tw.json"
