@@ -127,6 +127,12 @@ work together.
 
 All three in one zip, always the newest versions: [ViceGarage-Suite.zip](https://github.com/vicegarage/vicegarage/releases/latest/download/ViceGarage-Suite.zip).
 
+## Languages
+
+English and Traditional Chinese, following the game's own language setting. The translation is by
+[matt239768](https://github.com/matt239768). Want the mod in your language? Copy `lang/en.json`, translate the texts in it, and
+[open an issue](https://github.com/vicegarage/vicegarage/issues/new/choose) with your file.
+
 ## Requires VISE
 
 **This mod does not run without [VISE](https://github.com/letilav0/VISE), version 1.0.1 or later.** VISE is a separate, free
