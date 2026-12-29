@@ -58,7 +58,7 @@ you have a car out. The car you are using keeps the upgrade on its page.
 ## The ViceGarage app
 
 Your phone has a **ViceGarage** app, shared by the mods of the suite, one tab each. It is drawn on the phone itself, like the
-game's own apps. Tabs switch with Tab and Q, or LB and RB on a controller. The Garage tab has what you change while you play:
+game's own apps. Tabs switch with the keys or buttons that change tabs in the game's own menus. The Garage tab has what you change while you play:
 
 - Which way your cars are parked: nose out or nose in.
 - Where the cars you put away go: your lots first, or the nearest garage with room, yours or the game's.

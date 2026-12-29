@@ -4,7 +4,7 @@
 -- The app is drawn onto the display of the phone in the hand, with VISE's UI kit (scripts\lib, part of VISE's install): a list with a
 -- tab for each mod, a page for a row with a price or more to say, and a page for its question. A section can also have pages of its own (the
 -- Cars tab): the mod sends the rows of the one shown now, and hears when Back is pressed there. Pad and keyboard both work.
-local BUILD = 16  -- this script's own: raise it with every change, so the newest copy shows the app
+local BUILD = 17  -- this script's own: raise it with every change, so the newest copy shows the app
 local V = 1      -- the protocol's (family_wire.h)
 local SELF = "vicegarage_app_" .. string.lower(MOD)
 local g = vise.gameui
@@ -105,12 +105,12 @@ if UI and UI.need_text and UI.text_ready then
 end
 -- letters <<
 if UI then
-    Input.bind("accept", { "SHIFT", "RETURN" }, nil, "Shift")
-    Input.bind("back", { "R", "BACK" }, nil, "R")
-    -- The tabs: the keys the launchers' keyboard maps give LB and RB (Tab, Q). The kit's own Q and E would clash: there E is a
-    -- d-pad direction and Q is RB, so Q went forward a tab and E changed prices.
-    Input.bind("tab_left", { "TAB" }, nil, "Tab")
-    Input.bind("tab_right", { "Q" }, nil, "Q")
+    -- Enter, Backspace and the arrows of our own. Every other key is the player's: it comes through the game's controls (listen), whatever it was
+    -- rebound to. The names are those of the launchers' keys, until the first press shows another.
+    Input.bind("accept", { "RETURN" }, nil, "Shift")
+    Input.bind("back", { "BACK" }, nil, "R")
+    Input.bind("tab_left", {}, nil, "Tab")
+    Input.bind("tab_right", {}, nil, "Q")
 end
 
 local here = false    -- our own plugin answered: without it this copy stays silent
@@ -490,18 +490,35 @@ local function phoneDeaf()
         if heard or not BACK_KEYS[h] then call("off", "i32,u32,b->", 0, h, false) end
     end
 end
+-- The key that made the game hear something, for the names the app shows: { VISE's name, ours }.
+local TYPED = { { "SPACE", "Space" }, { "SHIFT", "Shift" }, { "RETURN", "Enter" }, { "BACK", "Backspace" }, { "TAB", "Tab" }, { "Q", "Q" }, { "E", "E" }, { "R", "R" }, { "F", "F" } }
+local typing = false
+local function typed(action: string)
+    typing = false
+    for _, k in ipairs(TYPED) do
+        local ok, is = pcall(vise.input.is_down, k[1])
+        if ok and is == true then
+            typing = true
+            Input.bind(action, nil, nil, k[2])
+            return
+        end
+    end
+end
 local function listen(dt: number)
     for a, list in pairs(READ) do
+        local was = down[a]
         down[a] = false
         for _, h in ipairs(list) do
             call("on", "i32,u32,b->", 0, h, true)
             if call("pressed", "i32,u32->b", 0, h) == true then down[a] = true end
         end
+        if down[a] and not was then typed(a) end
     end
     if Input.use_game_controls then Input.use_game_controls(answers) end  -- each time: the kit puts its own in when it starts
     Input.poll(dt)
     for a in pairs(READ) do
         if Input.held(a) then heard = true end
+        if typing and down[a] and Input.set_device then Input.set_device("keyboard") end
     end
     phoneDeaf()
 end
