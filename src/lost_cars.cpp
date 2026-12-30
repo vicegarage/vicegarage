@@ -237,7 +237,9 @@ void findEarlier(uint8_t* base, const lost::Seen& s) {
     std::vector<Earlier> found;
     std::vector<lost::List> lists;
     std::vector<std::vector<uint32_t>> shown;
-    if (g_hand && g_follow.settled())
+    // Also when this save has a good list of its own: a save made while the mod was not loaded has lost the cars and their list, and the next save has a new
+    // list of the few that are left (B-135). A list is only shown when it has cars this save does not, so there is nothing to see while nothing is lost.
+    if (g_follow.settled())
         for (const car_looks::Kept& k : g_lists) {
             lost::List l;
             if (k.since == g_since || lost::unpack(k.list.data(), k.list.size(), l) != lost::Got::good || s.homes < l.homes) continue;  // not cars of a later time
