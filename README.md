@@ -151,7 +151,7 @@ the priority, the way cars are parked and where they go are the same for all you
 > **Early work in progress. Back up your saves first.**
 
 - **Started without the mod?** The save still loads, but the lots and the cars in them are missing. Put the mod back and load the save:
-  if the game saved in the meantime, the Cars tab offers to bring them back. That works for saves made with 0.6.0 or later. Keep
+  if the game saved in the meantime, the lots come back by themselves and the Cars tab offers to bring back the cars. That works for saves made with 0.6.0 or later. Keep
   `ViceGarage cars (automatic).txt`, next to the mod: it has how your cars look.
 - **Before you remove the mod for good,** move the cars you want to keep to the game's own garages with the app's Cars tab.
 - **Back up your cars in the app now and then.** Should you lose any, put the mod back: the app offers to bring them back, or you
