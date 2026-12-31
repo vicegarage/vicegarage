@@ -97,6 +97,9 @@ Fit fits(const List& l, int homes, const std::vector<uint32_t>& numbers) {
     if (there >= 2 || (there == 1 && witnesses < 2 && !gone)) return Fit::yes;
     return !there && gone ? Fit::no : Fit::unsure;
 }
+bool mayOffer(const List& l, int homes, const std::vector<uint32_t>& numbers) {
+    return std::all_of(numbers.begin(), numbers.end(), everyStory) || fits(l, homes, numbers) == Fit::yes;
+}
 std::vector<int> missing(const List& l, const std::vector<uint32_t>& numbers) {
     std::vector<int> out;
     std::vector<uint32_t> seen = numbers;

@@ -243,6 +243,7 @@ void findEarlier(uint8_t* base, const lost::Seen& s) {
         for (const car_looks::Kept& k : g_lists) {
             lost::List l;
             if (k.since == g_since || lost::unpack(k.list.data(), k.list.size(), l) != lost::Got::good || s.homes < l.homes) continue;  // not cars of a later time
+            if (!g_hand && !lost::mayOffer(l, s.homes, g_now)) continue;
             Earlier e;
             std::vector<uint32_t> back{static_cast<uint32_t>(l.owned & ~s.owned)};
             for (lost::Thing& t : l.things) t.missing = false;

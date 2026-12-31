@@ -44,6 +44,9 @@ Got unpack(const char* from, size_t size, List&);  // empty unless good
 // no: none does, and homes are gone: another story or a new game. unsure: all else. Nothing is said then, and it can only be picked by hand.
 enum class Fit { no, unsure, yes };
 Fit fits(const List&, int homes, const std::vector<uint32_t>& numbers);
+// Whether a list from the file may be offered to a save that has a good list of its own: this story's, or the save has no vehicle that could tell. The file is
+// shared by all saves, and another story's vehicles are not this one's to have.
+bool mayOffer(const List&, int homes, const std::vector<uint32_t>& numbers);
 // The things that the game has nowhere, as places in things.
 std::vector<int> missing(const List&, const std::vector<uint32_t>& numbers);
 
