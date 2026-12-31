@@ -867,8 +867,14 @@ constexpr Imm kAppLists[] = {{0x787C40, 5, 1, 0xCE0D50C3DD7DC90Cull, 0x1000}, {0
 void widerAppLists() {
     for (const Imm& i : kAppLists) {
         uint8_t b[8];
-        if (!copy(b, g_base + i.at, i.len) || rules::checksum(b, i.len) != i.sum)
-            return game::logf("the delivery app's lists keep their room for 32: another mod uses the same game code (more than about 35 cars can crash it)");
+        if (copy(b, g_base + i.at, i.len) && rules::checksum(b, i.len) == i.sum) continue;
+        // Another mod was here first. One that makes the same two lists longer itself (Homestead) leaves nothing to warn of (issue #21).
+        uint8_t now[rules::kAppListCode] = {};
+        copy(now, g_base + kAppLists[0].at, sizeof(now));
+        if (const uint32_t room = rules::appListRoom(now)) return game::logf("the delivery app's lists have room for %u already, made by another mod", room);
+        char hex[3 * sizeof(now) + 1] = {};
+        for (size_t k = 0; k < sizeof(now); k++) snprintf(hex + 3 * k, 4, "%02X ", now[k]);
+        return game::logf("the delivery app's lists: another mod has changed this game code, so it is left as it is (%s)", hex);
     }
     for (const Imm& i : kAppLists) {
         DWORD was;

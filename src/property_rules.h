@@ -53,6 +53,11 @@ uint32_t* sizeOf(SizeNode* const* lists, uint32_t n, uint32_t name);
 
 uint64_t checksum(const uint8_t* p, size_t n);  // FNV-1a
 
+// The game's code that makes the delivery app's two lists on the stack: a size in bytes, how many links fit, a size in bytes. When another mod has made both
+// longer (more than the game's 32, and the bytes for them): how many fit now. 0: the game's own, too few bytes, or other code.
+constexpr size_t kAppListCode = 0x26;
+uint32_t appListRoom(const uint8_t (&code)[kAppListCode]);
+
 // Is Parq's garage plugin (vise-parq-garage*.asi) installed: loose in VISE's plugins folder, or in an active VISE package
 // (packages/<id>/plugins/; a disabled one is under packages/.disabled)?
 bool parqInstalled(const std::filesystem::path& plugins, const std::filesystem::path& packages);

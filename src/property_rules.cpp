@@ -131,4 +131,11 @@ bool parqInstalled(const std::filesystem::path& plugins, const std::filesystem::
     return false;
 }
 
+uint32_t appListRoom(const uint8_t (&code)[kAppListCode]) {
+    const auto at = [&](size_t o) { return static_cast<uint32_t>(code[o] | code[o + 1] << 8 | code[o + 2] << 16) | static_cast<uint32_t>(code[o + 3]) << 24; };
+    if (code[0] != 0xB8 || code[0x17] != 0x41 || code[0x18] != 0xBA || code[0x21] != 0xB8) return 0;
+    const uint32_t first = at(1), room = at(0x19), second = at(0x22);
+    return room > 32 && room <= 0x10000 && first >= room * 8 && second >= room * 8 ? room : 0;
+}
+
 }  // namespace rules
